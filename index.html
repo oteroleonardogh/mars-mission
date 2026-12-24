@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mars Mission Control</title>
+    <link rel="icon" type="image/png" href="/img/mars_rover_sprite.png" />
+  </head>
+  <body>
+    <main id="viewport" aria-label="3D view of the rover driving across the traverse map"></main>
+
+    <div class="column column-left">
+      <header class="panel">
+        <h1>Mars Mission Control</h1>
+        <p class="tagline">Node, Mongo and Socket go to space</p>
+        <p id="link" class="link" data-state="offline" role="status">
+          Link to Mission Control: offline
+        </p>
+      </header>
+
+      <section class="panel" aria-labelledby="telemetry-title">
+        <h2 id="telemetry-title">Telemetry</h2>
+        <dl class="telemetry">
+          <dt>Position</dt>
+          <dd id="telemetry-position">0.0 m E, 0.0 m S</dd>
+          <dt>Path total</dt>
+          <dd id="telemetry-leg-total">0.0 m</dd>
+          <dt>Path travelled</dt>
+          <dd id="telemetry-leg-travelled">0.0 m</dd>
+          <dt>Path remaining</dt>
+          <dd id="telemetry-leg-remaining">0.0 m</dd>
+          <dt class="distance">Distance</dt>
+          <dd class="distance" id="telemetry-distance">0.0 m</dd>
+        </dl>
+      </section>
+
+      <section class="panel log-panel" aria-labelledby="log-title">
+        <h2 id="log-title">Mission log</h2>
+        <ol id="log" class="log" aria-live="polite"></ol>
+      </section>
+    </div>
+
+    <aside class="column column-right">
+      <section class="panel" aria-labelledby="gallery-title">
+        <h2 id="gallery-title">Rover camera</h2>
+        <p id="no-pictures" class="hint">No pictures yet.</p>
+        <div id="pictures" class="pictures"></div>
+      </section>
+    </aside>
+
+    <nav class="controls" aria-label="Mission controls">
+      <button id="toggle-pause" type="button" aria-pressed="false">Pause</button>
+      <button id="toggle-follow" type="button" aria-pressed="false">Follow rover</button>
+      <button id="speed" type="button">Speed 1x</button>
+      <button id="restart" type="button">Restart mission</button>
+    </nav>
+
+    <script type="module" src="/src/client/main.ts"></script>
+  </body>
+</html>

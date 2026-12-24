@@ -1,0 +1,256 @@
+import {
+  BoxGeometry,
+  CylinderGeometry,
+  DoubleSide,
+  ExtrudeGeometry,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  PointLight,
+  Quaternion,
+  RingGeometry,
+  Shape,
+  Vector2,
+  type BufferGeometry,
+  type Material,
+  Vector3,
+} from 'three';
+
+import { METERS_PER_UNIT } from './map.ts';
+
+/**
+ * Opportunity in meters, from the Mars Exploration Rover figures. The model is built at this size:
+ * x to its left, y up, z ahead, with the origin on the ground below its middle.
+ */
+const LENGTH = 1.6;
+const PANEL_SPAN = 2.3;
+const MAST_TOP = 1.5;
+const DECK_HEIGHT = 0.62;
+const PANEL_THICKNESS = 0.025;
+const BODY = { width: 0.5, height: 0.24, length: 0.85 } as const;
+const WHEEL_RADIUS = 0.13;
+const WHEEL_WIDTH = 0.16;
+const TRACK = 1.2;
+const WHEELBASE = LENGTH - 2 * WHEEL_RADIUS;
+const TUBE_RADIUS = 0.022;
+const MAST = { x: 0.2, z: 0.46, radius: 0.03 } as const;
+const CAMERA_BAR = { width: 0.34, height: 0.09 } as const;
+
+/** At true scale the rover would be a seventh of a map pixel long, so it is drawn this much bigger. */
+const ROVER_EXAGGERATION = 10;
+/** From meters of the model to map units. */
+const SCALE = ROVER_EXAGGERATION / METERS_PER_UNIT;
+
+/** The rover as drawn, in map units. */
+export const ROVER_SIZE = { length: LENGTH * SCALE, width: PANEL_SPAN * SCALE } as const;
+
+/** How fast the rover turns towards a new heading. Higher is snappier. */
+const TURN_RATE = 9;
+/** Radians per second. Faster than this, the spokes of a small wheel seem to turn backwards. */
+const MAX_SPIN_RATE = 9;
+/** The flash lights the ground this many rover lengths around. */
+const FLASH_REACH = ROVER_SIZE.length * 20;
+/** Light fades with the square of the distance, so the intensity grows with the square of the size. */
+const FLASH_INTENSITY = 80 * ROVER_SIZE.length ** 2;
+const FLASH_FADE_PER_SECOND = 5;
+const LOCATOR_PERIOD_SECONDS = 1.8;
+/** The locator keeps this radius on screen, but never gets tighter than the rover itself. */
+const LOCATOR_PIXELS = 13;
+const LOCATOR_MIN_UNITS = ROVER_SIZE.width * 1.1;
+/** Once the rover itself is easy to see, the steady ring steps back. */
+const LOCATOR_FADED = 0.3;
+const LOCATOR_LIFT = 0.25;
+/** How far the pulse grows beyond the steady ring. */
+const PULSE_GROWTH = 1.3;
+/** How quickly the rover leans with the slope. Higher is snappier. */
+const LEAN_RATE = 8;
+
+export interface Rover {
+  readonly object: Group;
+  /** Puts the rover somewhere at once, with no turning animation. `up` is square to the ground. */
+  place(position: Vector3, heading: number, up: Vector3): void;
+  /** Drives the rover to `position`, turning smoothly towards `heading` when there is one. */
+  driveTo(position: Vector3, heading: number | null, up: Vector3, deltaSeconds: number): void;
+  /** Fires the camera flash on the mast. */
+  flash(): void;
+  /** Advances the flash and the locator. Call once per frame with the pixels per map unit. */
+  animate(deltaSeconds: number, zoom: number): void;
+}
+
+const VERTICAL = new Vector3(0, 1, 0);
+
+function shortestTurn(from: number, to: number): number {
+  return Math.atan2(Math.sin(to - from), Math.cos(to - from));
+}
+
+export function createRover(): Rover {
+  const object = new Group();
+  const chassis = new Group();
+  const model = new Group();
+  model.scale.setScalar(SCALE);
+  object.add(chassis.add(model));
+
+  const foil = new MeshStandardMaterial({ color: 0xc9a227, metalness: 0.5, roughness: 0.45 });
+  const shell = new MeshStandardMaterial({ color: 0xe4ded2, metalness: 0.1, roughness: 0.6 });
+  const solarCell = new MeshStandardMaterial({
+    color: 0x1c2c66,
+    metalness: 0,
+    roughness: 0.75,
+  });
+  const rubber = new MeshStandardMaterial({ color: 0x3a3a40, roughness: 0.9, flatShading: true });
+  const glass = new MeshStandardMaterial({ color: 0x111111, metalness: 0.9, roughness: 0.2 });
+
+  function part(
+    geometry: BufferGeometry,
+    material: Material,
+    x: number,
+    y: number,
+    z: number,
+    parent: Group = model,
+  ): Mesh {
+    const mesh = new Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  /** A straight tube between two points of the model. */
+  function tube(from: Vector3, to: Vector3, radius = TUBE_RADIUS, material: Material = shell): void {
+    const geometry = new CylinderGeometry(radius, radius, from.distanceTo(to), 8);
+    const middle = new Vector3().lerpVectors(from, to, 0.5);
+    const mesh = part(geometry, material, middle.x, middle.y, middle.z);
+    mesh.quaternion.setFromUnitVectors(VERTICAL, to.clone().sub(from).normalize());
+  }
+
+  /** A flat solar panel at deck height, from its outline seen from above as [x, z] corners. */
+  function panel(corners: [x: number, z: number][]): void {
+    const outline = new Shape(corners.map(([x, z]) => new Vector2(x, z)));
+    const geometry = new ExtrudeGeometry(outline, { depth: PANEL_THICKNESS, bevelEnabled: false });
+    // The outline is drawn on x and y: lay it down so its y points ahead.
+    part(geometry.rotateX(Math.PI / 2), solarCell, 0, DECK_HEIGHT + PANEL_THICKNESS, 0);
+  }
+
+  // The deck is one flat arrow of thin panels: the middle, two side wings and the rear wing.
+  const wingTip = PANEL_SPAN / 2;
+  const tail = -LENGTH / 2;
+  panel([[-0.3, 0.62], [0.3, 0.62], [0.5, 0.3], [0.5, -0.4], [-0.5, -0.4], [-0.5, 0.3]]);
+  for (const side of [-1, 1]) {
+    panel([[side * 0.52, 0.28], [side * wingTip, 0.02], [side * wingTip, -0.4], [side * 0.52, -0.4]]);
+  }
+  panel([[-0.5, -0.42], [0.5, -0.42], [0.26, tail], [-0.26, tail]]);
+  const bodyHeight = DECK_HEIGHT - BODY.height / 2;
+  part(new BoxGeometry(BODY.width, BODY.height, BODY.length), foil, 0, bodyHeight, 0);
+
+  // Rocker-bogie suspension: on each side a rocker holds the front wheel and a bogie the other two.
+  const wheels: Group[] = [];
+  const wheelGeometry = new CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, WHEEL_WIDTH, 14);
+  const frontWheel = WHEELBASE / 2;
+  for (const side of [-1, 1]) {
+    const x = side * (TRACK / 2 - WHEEL_WIDTH / 2 - TUBE_RADIUS);
+    const pivot = new Vector3(x, 0.45, 0.12);
+    const knee = new Vector3(x, 0.4, frontWheel);
+    const bogie = new Vector3(x, 0.34, -frontWheel / 2);
+    tube(new Vector3(0, pivot.y, pivot.z), pivot);
+    tube(pivot, knee);
+    tube(knee, new Vector3(x, WHEEL_RADIUS, frontWheel));
+    tube(pivot, bogie);
+    for (const z of [0, -frontWheel]) tube(bogie, new Vector3(x, WHEEL_RADIUS, z));
+
+    for (const z of [frontWheel, 0, -frontWheel]) {
+      const axle = new Group();
+      axle.position.set((side * TRACK) / 2, WHEEL_RADIUS, z);
+      part(wheelGeometry, rubber, 0, 0, 0, axle).rotation.z = Math.PI / 2;
+      model.add(axle);
+      wheels.push(axle);
+    }
+  }
+
+  // Camera mast: a thin pole with a short bar on top, and two lenses looking ahead.
+  const eyeLevel = MAST_TOP - CAMERA_BAR.height / 2;
+  tube(new Vector3(MAST.x, DECK_HEIGHT, MAST.z), new Vector3(MAST.x, eyeLevel, MAST.z), MAST.radius);
+  const bar = new BoxGeometry(CAMERA_BAR.width, CAMERA_BAR.height, CAMERA_BAR.height);
+  part(bar, shell, MAST.x, eyeLevel, MAST.z);
+  for (const eye of [-0.12, 0.12]) {
+    const lens = new CylinderGeometry(0.03, 0.03, 0.04, 12);
+    part(lens, glass, MAST.x + eye, eyeLevel, MAST.z + 0.06).rotation.x = Math.PI / 2;
+  }
+
+  // High-gain antenna disc on its post, and the low-gain stick.
+  tube(new Vector3(-0.3, DECK_HEIGHT, -0.1), new Vector3(-0.3, 0.86, -0.1), 0.015);
+  part(new CylinderGeometry(0.14, 0.14, 0.02, 24), shell, -0.3, 0.88, -0.1).rotation.set(0.5, 0, 0.3);
+  tube(new Vector3(-0.36, DECK_HEIGHT, 0.24), new Vector3(-0.36, 1.15, 0.24), 0.012);
+
+  const flashLight = new PointLight(0xffffff, 0, FLASH_REACH);
+  flashLight.position.set(MAST.x, MAST_TOP, MAST.z + CAMERA_BAR.height);
+  model.add(flashLight);
+
+  // A steady ring and a pulse, so the rover is easy to find when it is only a few pixels long.
+  function ring(innerRadius: number): Mesh<RingGeometry, MeshBasicMaterial> {
+    const material = new MeshBasicMaterial({
+      color: 0x7df9ff,
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+    });
+    const mesh = new Mesh(new RingGeometry(innerRadius, 1, 64), material);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.y = LOCATOR_LIFT;
+    mesh.renderOrder = 1;
+    // It leans with the rover, so on a slope it lies on the ground instead of cutting into it.
+    chassis.add(mesh);
+    return mesh;
+  }
+  const locator = ring(0.82);
+  const pulseRing = ring(0.9);
+
+  let heading = 0;
+  let pulse = 0;
+  const lean = new Quaternion();
+
+  return {
+    object,
+
+    place(position, newHeading, up) {
+      object.position.copy(position);
+      heading = newHeading;
+      model.rotation.y = heading;
+      chassis.quaternion.setFromUnitVectors(VERTICAL, up);
+    },
+
+    driveTo(position, newHeading, up, deltaSeconds) {
+      const rolled = object.position.distanceTo(position) / (WHEEL_RADIUS * SCALE);
+      const spin = Math.min(rolled, MAX_SPIN_RATE * deltaSeconds);
+      for (const wheel of wheels) wheel.rotation.x += spin;
+      object.position.copy(position);
+      lean.setFromUnitVectors(VERTICAL, up);
+      chassis.quaternion.slerp(lean, 1 - Math.exp(-LEAN_RATE * deltaSeconds));
+
+      if (newHeading === null) return;
+      heading += shortestTurn(heading, newHeading) * (1 - Math.exp(-TURN_RATE * deltaSeconds));
+      model.rotation.y = heading;
+    },
+
+    flash() {
+      flashLight.intensity = FLASH_INTENSITY;
+    },
+
+    animate(deltaSeconds, zoom) {
+      flashLight.intensity *= Math.exp(-FLASH_FADE_PER_SECOND * deltaSeconds);
+      if (flashLight.intensity < FLASH_INTENSITY / 1000) flashLight.intensity = 0;
+
+      pulse = (pulse + deltaSeconds / LOCATOR_PERIOD_SECONDS) % 1;
+      const radius = Math.max(LOCATOR_PIXELS / zoom, LOCATOR_MIN_UNITS);
+      // Far away the rings are wide and flat, and would sink into the hills if they were not drawn
+      // over everything. Close up they are small, and must not be drawn over the rover.
+      const closeUp = radius === LOCATOR_MIN_UNITS;
+      locator.material.depthTest = closeUp;
+      pulseRing.material.depthTest = closeUp;
+      locator.material.opacity = closeUp ? LOCATOR_FADED : 1;
+      locator.scale.setScalar(radius);
+      pulseRing.scale.setScalar(radius * (1 + pulse * PULSE_GROWTH));
+      pulseRing.material.opacity = 0.8 * (1 - pulse) * locator.material.opacity;
+    },
+  };
+}
