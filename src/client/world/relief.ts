@@ -242,8 +242,8 @@ function digCrater(heights: Float32Array, width: number, { pixels }: Crater): vo
       // Distance from the crest of the rim: positive towards the middle of the crater.
       const inward = RIM_OFFSET + (inside.has(pixel) ? distance : -distance);
       const rim = Math.exp(-((inward / (radius * RIM_FADE)) ** 2)) * CRATER_RIM * radius;
-      const slope = 1 - Math.min(Math.max(inward / radius, 0), 1);
-      heights[pixel] = (heights[pixel] ?? 0) + rim - (1 - slope ** 2) * CRATER_DEPTH * radius;
+      const fromMiddle = 1 - Math.min(Math.max(inward / radius, 0), 1);
+      heights[pixel] = (heights[pixel] ?? 0) + rim - (1 - fromMiddle ** 2) * CRATER_DEPTH * radius;
     }
   }
 }

@@ -28,6 +28,10 @@ export interface View {
   readonly camera: OrthographicCamera;
   /** The point in the middle of the window. */
   readonly target: Vector3;
+  /**
+   * Fits the view to the new window size. Outside Follow it goes back to the whole map at the
+   * isometric angle, so it drops the rotation, pan and zoom the user had.
+   */
   resize(width: number, height: number): void;
   /** Zooms in on the rover and stays with it, or goes back to the whole map. */
   setFollowing(following: boolean): void;

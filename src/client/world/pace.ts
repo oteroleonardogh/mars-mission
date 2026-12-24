@@ -6,8 +6,9 @@ export const SPEED_FACTORS = [1, 2, 4, 0.5] as const;
 export type SpeedFactor = (typeof SPEED_FACTORS)[number];
 
 /**
- * How long a move of `length` map units lasts. The ETA of the program is a minimum:
- * most stored ETAs would make the rover fly, so the speed limit has the last word.
+ * How long a move of `length` map units lasts. At 1x the ETA of the program is a minimum:
+ * most stored ETAs would make the rover fly, so the speed limit has the last word. The speed
+ * factor then scales that time.
  */
 export function moveDurationMs(length: number, etaMs: number, factor: SpeedFactor): number {
   if (length <= 0) return 0;

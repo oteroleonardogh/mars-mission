@@ -41,7 +41,7 @@ export interface World {
   /** Puts the rover back on the landing site and forgets every leg. */
   reset(): void;
   /**
-   * Drives a route in `etaMs`, or longer when that would break the speed limit.
+   * Drives a route in `etaMs` at 1x speed, or longer when that would break the speed limit.
    * `onArrival` runs once, unless the world is reset first. Returns the length in map units.
    */
   drive(waypoints: MapPoint[], etaMs: number, onArrival: () => void): number;

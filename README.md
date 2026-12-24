@@ -35,11 +35,11 @@ Then open <http://localhost:8080>. The rover lands, gets its program and starts 
 | White line | The path of the current instruction, as received |
 | Highlighted line | The part already driven |
 | Green line | Straight line from the landing site to the rover |
-| White ring | Where the rover is. It keeps its size on screen, so you can find the rover from far away |
+| White ring | Where the rover is. Seen from far away it keeps its size on screen, so you can always find the rover |
 | Telemetry panel | Position, progress along the path, distance from the landing site |
 | Rover camera | The pictures the rover took |
 
-The view starts at the isometric angle with the whole map in frame. Drag to rotate, scroll to zoom, right-drag to move the map.
+The view starts at the isometric angle with the whole map in frame. Drag to rotate, scroll to zoom, right-drag to move the map (not while following the rover).
 
 The controls are at the bottom:
 
@@ -95,7 +95,7 @@ Each line of [`data/program-1.json`](data/program-1.json) is one instruction.
 
 | Type | Fields | The rover |
 |------|--------|-----------|
-| `move` | `path`, `ETA` | Drives an SVG path (`M L H V Z`, absolute or relative). `ETA` is the shortest time the drive may take, in milliseconds: the rover also has a speed limit, so a long path takes longer |
+| `move` | `path`, `ETA` | Drives an SVG path (`M L H V Z`, absolute or relative). `ETA` is the shortest time the drive may take at 1x speed, in milliseconds: the rover also has a speed limit, so a long path takes longer |
 | `take_picture` | | Takes a picture and sends it with its next report |
 | `terrain_test` | | Logs that it cannot do this yet |
 | `end_of_mission` | | Stops |
