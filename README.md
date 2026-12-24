@@ -1,42 +1,121 @@
-<p align=right><img style="margin=0" src="https://s3.amazonaws.com/github/ribbons/forkme_right_red_aa0000.png" alt="Fork me at github"/></p> 
-#raphael-socket.io-express-mongoose
-A demo web app to show [Node.js](http://nodejs.org/), [Raphael.js](http://raphaeljs.com/), [Socket.io](http://socket.io/), [Express.js](http://expressjs.com/), [Mongoose.js](http://mongoosejs.com/) and [MongoDB](http://www.mongodb.org/) integration
+# Mars Mission
 
-MongoDB is required
--------------------
-To properly run the web app you need to have MongoDB already installed in your System. The application assumes you are using the default MongoDB port 27017. In case you need to install MongoDB just follow the indications present in [MongoDB installation](http://docs.mongodb.org/manual/installation/) 
+A Mars rover receives its program from mission control over a live link and drives it in 3D, in your browser.
 
-Git repository basic usage
---------------------------
+It is a small demo of [Express](https://expressjs.com/), [Socket.IO](https://socket.io/), [Mongoose](https://mongoosejs.com/) and [three.js](https://threejs.org/) working together, written in TypeScript.
 
-To obtain a local copy of the master: 
-```
-git clone https://github.com/oteroleonardo/raphael-socket.io-express-mongoose.git
+![The rover driving its route over the Opportunity traverse map](doc/screenshot.jpg)
+
+## Quick start
+
+You need [Node.js](https://nodejs.org/) 22.12 or newer. Nothing else: there is no database to install.
+
+```bash
+git clone https://github.com/oteroleonardogh/raphael-socket.io-express-mongoose.git
 cd raphael-socket.io-express-mongoose
-cd MarsMission
+npm install
+npm start
 ```
 
-Building the MarsMission web app
---------------------------------
+Then open <http://localhost:8080>. The rover lands, gets its program and starts driving.
 
-We first need to download project dependencies and then we'll be ready to start it:  
-```
-npm update
-node app.js
+> **First start only:** the app downloads a MongoDB binary (about 85 MB) to run an in-memory database. Later starts are immediate.
+
+## What happens on screen
+
+1. The server loads the rover program from [`data/program-1.json`](data/program-1.json) into MongoDB.
+2. The browser opens a Socket.IO link and identifies itself as the rover `Opportunity`.
+3. The rover reports where it is. Mission control answers with the next line of the program.
+4. The rover runs that line (drive a path, take a picture) and reports again, until the program ends.
+
+| On screen | Meaning |
+|-----------|---------|
+| White line | The path of the current instruction, as received |
+| Highlighted line | The part already driven |
+| Green line | Straight line from the landing site to the rover |
+| Telemetry panel | Position, progress along the path, distance from the landing site |
+| Rover camera | The pictures the rover took |
+
+Drag to orbit, scroll to zoom. **Pause**, **Follow rover** and **Restart mission** are at the bottom.
+
+## Scripts
+
+| Command | What it does |
+|---------|--------------|
+| `npm start` | Builds the browser app and starts the server |
+| `npm run dev` | Starts the server for development: it restarts on server changes and hot-reloads the browser |
+| `npm test` | Runs the tests |
+| `npm run typecheck` | Checks the types |
+| `npm run build` | Builds the browser app into `dist/client` |
+
+## Configuration
+
+Everything is optional. Set these as environment variables.
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `PORT` | `8080` | Port the app listens on |
+| `MONGODB_URI` | not set | A MongoDB to use instead of the in-memory one, so the data survives a restart |
+
+```bash
+MONGODB_URI=mongodb://localhost:27017/mars_mission npm start
 ```
 
-nodemon to the rescue
----------------------
-If you are like me you don't like to restart your node server each time there is a change in the source code and that's when [nodemon](http://github.com/remy/nodemon) comes to the rescue:
-```
-npm install nodemon -g
-```
-And then we could start the server as easy like sunday morning:
-```
-nodemon app.js [APP_PARAMS_HERE]
-```
-Mars mission map
-----------------
-![Mars Map](/MarsMission/public/img/mars_opportunity_map_1.png)
+## HTTP API
 
+| Request | Answer |
+|---------|--------|
+| `GET /api/health` | `{ "status": "ok" }` |
+| `GET /api/programs/1` | The stored instructions of program 1 |
 
+## The rover program
+
+Each line of [`data/program-1.json`](data/program-1.json) is one instruction.
+
+| Type | Fields | The rover |
+|------|--------|-----------|
+| `move` | `path`, `ETA` | Drives an SVG path (`M L H V Z`, absolute or relative) in `ETA` milliseconds |
+| `take_picture` | | Takes a picture and sends it with its next report |
+| `terrain_test` | | Logs that it cannot do this yet |
+| `end_of_mission` | | Stops |
+
+Coordinates are points on the map, which is 614 by 760. One unit is about 11.5 meters.
+
+## Project layout
+
+```text
+data/                 The rover program
+public/img/           Map and pictures
+src/shared/           Message types and the path parser, used by both sides
+src/server/           Express, Socket.IO and the database
+src/server/mission/   Mission control: what to send to the rover, and when
+src/client/           The page: Socket.IO link and panels
+src/client/world/     The three.js scene: map, rover, route
+```
+
+Tests sit next to the code they cover, as `*.test.ts`.
+
+## Built with
+
+| Part | Library |
+|------|---------|
+| Server | Express 5, Socket.IO 4, Mongoose 9 |
+| Database | MongoDB, in memory through `mongodb-memory-server` unless `MONGODB_URI` is set |
+| Browser | three.js, Vite 8 |
+| Language | TypeScript 7, run directly with `tsx` |
+
+Exact versions are in [`package.json`](package.json).
+
+## History
+
+This started in 2012 as a demo of Raphael.js, Socket.IO 0.9, Express 3 and Mongoose 3. Version 2 is a rewrite on current versions.
+
+| 2012 | Now |
+|------|-----|
+| Raphael.js, a 2D sprite on the map | three.js, a 3D rover on the map |
+| JavaScript | TypeScript |
+| EJS view, Stylus, jQuery | One static page built by Vite |
+| MongoDB installed by hand | In-memory MongoDB by default |
+| `cd MarsMission && npm update && node app.js` | `npm install && npm start` |
+
+Raphael.js had its last release in 2019, so the drawing moved to three.js. The stored instructions keep their original shape.

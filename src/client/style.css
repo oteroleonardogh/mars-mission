@@ -1,0 +1,245 @@
+:root {
+  --space: #05060a;
+  --panel: rgb(14 16 24 / 72%);
+  --edge: rgb(255 255 255 / 9%);
+  --text: #e8e6e3;
+  --muted: #9aa0ab;
+  --accent: #ff8a4c;
+  --online: #4ade80;
+  --offline: #f87171;
+  --distance: #5fe35f;
+
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--space);
+  color: var(--text);
+}
+
+h1,
+h2,
+p,
+dl,
+dd,
+ol,
+figure {
+  margin: 0;
+  padding: 0;
+}
+
+#viewport {
+  position: fixed;
+  inset: 0;
+}
+
+#viewport canvas {
+  display: block;
+}
+
+.failure {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  padding: 24px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* The panels float over the 3D view; the gaps between them let the pointer through. */
+.column {
+  position: fixed;
+  top: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.column-left {
+  left: 16px;
+  width: 330px;
+}
+
+.column-right {
+  right: 16px;
+  width: 210px;
+}
+
+.panel {
+  padding: 14px 16px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--panel);
+  backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+
+h1 {
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+h2 {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.tagline,
+.hint {
+  color: var(--muted);
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 0.9rem;
+}
+
+.link::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--offline);
+  content: '';
+}
+
+.link[data-state='online']::before {
+  background: var(--online);
+  box-shadow: 0 0 8px var(--online);
+}
+
+.telemetry {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+}
+
+.telemetry dt {
+  color: var(--muted);
+}
+
+.telemetry dd {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.telemetry .distance {
+  color: var(--distance);
+}
+
+.log-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 34vh;
+  margin-top: auto;
+}
+
+.log {
+  overflow-y: auto;
+  list-style: none;
+  font-size: 0.86rem;
+}
+
+.log li + li {
+  margin-top: 4px;
+}
+
+.log time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pictures {
+  display: grid;
+  gap: 10px;
+}
+
+.pictures figure {
+  animation: develop 600ms ease-out;
+}
+
+.pictures img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.pictures figcaption {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+@keyframes develop {
+  from {
+    filter: brightness(3);
+    opacity: 0;
+  }
+}
+
+.controls {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  display: flex;
+  gap: 8px;
+  transform: translateX(-50%);
+}
+
+button {
+  padding: 9px 16px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--panel);
+  backdrop-filter: blur(10px);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--accent);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+@media (width < 760px) {
+  .column-right,
+  .log-panel {
+    display: none;
+  }
+
+  .column-left {
+    right: 16px;
+    width: auto;
+  }
+}
