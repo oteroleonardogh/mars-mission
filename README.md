@@ -1,10 +1,10 @@
 # Mars Mission
 
-A Mars rover receives its program from mission control over a live link and drives it in 3D, in your browser.
+A Mars rover receives its program from mission control over a live link and drives it over a relief map of Mars, in your browser.
 
 It is a small demo of [Express](https://expressjs.com/), [Socket.IO](https://socket.io/), [Mongoose](https://mongoosejs.com/) and [three.js](https://threejs.org/) working together, written in TypeScript.
 
-![The rover driving its route over the Opportunity traverse map](doc/screenshot.jpg)
+![The Opportunity traverse map as a block of terrain in an isometric view, with the rover's route drawn on it](doc/screenshot.jpg)
 
 ## Quick start
 
@@ -30,13 +30,27 @@ Then open <http://localhost:8080>. The rover lands, gets its program and starts 
 
 | On screen | Meaning |
 |-----------|---------|
+| Terrain block | The Opportunity traverse map in an isometric view. Its relief comes from the map image: brighter ground is higher, and craters are sunk |
+| Red ring | The landing site |
 | White line | The path of the current instruction, as received |
 | Highlighted line | The part already driven |
 | Green line | Straight line from the landing site to the rover |
+| White ring | Where the rover is. It keeps its size on screen, so you can find the rover from far away |
 | Telemetry panel | Position, progress along the path, distance from the landing site |
 | Rover camera | The pictures the rover took |
 
-Drag to orbit, scroll to zoom. **Pause**, **Follow rover** and **Restart mission** are at the bottom.
+The view starts at the isometric angle with the whole map in frame. Drag to rotate, scroll to zoom, right-drag to move the map.
+
+The controls are at the bottom:
+
+| Control | What it does |
+|---------|--------------|
+| **Pause** | Stops the rover where it is |
+| **Follow rover** | Zooms in and keeps the rover centered. It starts off, so you see the whole map |
+| **Speed** | Cycles 1x, 2x, 4x and 0.5x |
+| **Restart mission** | Runs the program again from the landing site, back in the overview |
+
+> **About scale:** the rover has the proportions of the real Opportunity (1.6 m long, 2.3 m wide, 1.5 m tall) but is drawn 10 times larger. At true scale it would be a seventh of one map pixel. The relief is exaggerated as well.
 
 ## Scripts
 
@@ -81,7 +95,7 @@ Each line of [`data/program-1.json`](data/program-1.json) is one instruction.
 
 | Type | Fields | The rover |
 |------|--------|-----------|
-| `move` | `path`, `ETA` | Drives an SVG path (`M L H V Z`, absolute or relative) in `ETA` milliseconds |
+| `move` | `path`, `ETA` | Drives an SVG path (`M L H V Z`, absolute or relative). `ETA` is the shortest time the drive may take, in milliseconds: the rover also has a speed limit, so a long path takes longer |
 | `take_picture` | | Takes a picture and sends it with its next report |
 | `terrain_test` | | Logs that it cannot do this yet |
 | `end_of_mission` | | Stops |
@@ -99,7 +113,7 @@ src/shared/           Message types and the path parser, used by both sides
 src/server/           Express, Socket.IO and the database
 src/server/mission/   Mission control: what to send to the rover, and when
 src/client/           The page: Socket.IO link and panels
-src/client/world/     The three.js scene: map, rover, route
+src/client/world/     The three.js scene: terrain relief, camera, rover, route
 ```
 
 Tests sit next to the code they cover, as `*.test.ts`.
@@ -121,7 +135,7 @@ This started in 2012 as a demo of Raphael.js, Socket.IO 0.9, Express 3 and Mongo
 
 | 2012 | Now |
 |------|-----|
-| Raphael.js, a 2D sprite on the map | three.js, a 3D rover on the map |
+| Raphael.js, a 2D sprite on a flat map | three.js, a 3D rover on a relief map |
 | JavaScript | TypeScript |
 | EJS view, Stylus, jQuery | One static page built by Vite |
 | MongoDB installed by hand | In-memory MongoDB by default |

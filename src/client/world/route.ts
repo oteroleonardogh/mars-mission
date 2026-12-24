@@ -5,10 +5,15 @@ import type { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 
 import type { MapPoint } from '../../shared/protocol.ts';
 import { toWorld } from './map.ts';
+import type { HeightAt } from './relief.ts';
 
-const PLANNED_HEIGHT = 0.35;
-const TRAVELLED_HEIGHT = 0.5;
-/** The travelled line grows in pieces this long, so it never lags far behind the rover. */
+/** How far above the surface each line is drawn. */
+const PLANNED_HEIGHT = 0.15;
+const TRAVELLED_HEIGHT = 0.25;
+/**
+ * Both lines are cut into pieces this long: short enough to follow the relief, and for the
+ * travelled line to never lag far behind the rover.
+ */
 const TRAIL_PIECE = 1.5;
 
 export interface LegMaterials {
@@ -19,10 +24,10 @@ export interface LegMaterials {
 /** One `move` instruction: the route to drive and the lines that draw it. */
 export interface Leg {
   readonly object: Group;
-  /** Length of the route, in map units. */
+  /** Length of the route on the flat map, in map units. */
   readonly length: number;
   /**
-   * Moves `position` to the point at `progress` (0 to 1) of the route.
+   * Moves `position` to the point at `progress` (0 to 1) of the route, on the surface.
    * Returns the heading there in radians, or null when the route goes nowhere.
    */
   sample(progress: number, position: Vector3): number | null;
@@ -59,17 +64,25 @@ function toSegments(waypoints: MapPoint[]): Segment[] {
   return segments;
 }
 
-function flatten(points: Vector3[], height: number): number[] {
-  return points.flatMap((point) => [point.x, height, point.z]);
-}
+const flatGround: HeightAt = () => 0;
 
-export function createLeg(waypoints: MapPoint[], materials: LegMaterials): Leg {
+export function createLeg(
+  waypoints: MapPoint[],
+  materials: LegMaterials,
+  heightAt: HeightAt = flatGround,
+): Leg {
   const segments = toSegments(waypoints);
   const length = segments.reduce((total, segment) => total + segment.length, 0);
   const object = new Group();
   const geometries: LineGeometry[] = [];
 
-  // The travelled line is the same route cut into short pieces that are revealed one by one.
+  function layOnSurface(points: Vector3[], lift: number): LineGeometry {
+    const positions = points.flatMap(({ x, z }) => [x, heightAt(x, z) + lift, z]);
+    return new LineGeometry().setPositions(positions);
+  }
+
+
+  // The pieces of the travelled line are revealed one by one.
   const trail: Vector3[] = [];
   const trailEnds: number[] = [];
   let revealed = 0;
@@ -77,10 +90,6 @@ export function createLeg(waypoints: MapPoint[], materials: LegMaterials): Leg {
 
   const first = segments[0];
   if (first) {
-    const stops = [first.from, ...segments.map((segment) => segment.to)];
-    const planned = new LineGeometry().setPositions(flatten(stops, PLANNED_HEIGHT));
-    object.add(new Line2(planned, materials.planned));
-
     trail.push(first.from);
     for (const segment of segments) {
       const pieces = Math.max(1, Math.ceil(segment.length / TRAIL_PIECE));
@@ -91,7 +100,10 @@ export function createLeg(waypoints: MapPoint[], materials: LegMaterials): Leg {
       }
     }
 
-    const driven = new LineGeometry().setPositions(flatten(trail, TRAVELLED_HEIGHT));
+    const planned = layOnSurface(trail, PLANNED_HEIGHT);
+    object.add(new Line2(planned, materials.planned));
+
+    const driven = layOnSurface(trail, TRAVELLED_HEIGHT);
     driven.instanceCount = 0;
     travelled = new Line2(driven, materials.travelled);
     object.add(travelled);
@@ -110,12 +122,13 @@ export function createLeg(waypoints: MapPoint[], materials: LegMaterials): Leg {
         last = segment;
         if (target <= segment.start + segment.length) {
           position.lerpVectors(segment.from, segment.to, (target - segment.start) / segment.length);
+          position.setY(heightAt(position.x, position.z));
           return segment.heading;
         }
       }
 
       if (!last) return null;
-      position.copy(last.to);
+      position.copy(last.to).setY(heightAt(last.to.x, last.to.z));
       return last.heading;
     },
 

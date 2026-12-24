@@ -9,7 +9,8 @@ import {
   type RoverToServerEvents,
   type ServerToRoverEvents,
 } from '../shared/protocol.ts';
-import { byId, createHud, LINK_STATE } from './hud.ts';
+import { byId, createHud, LINK_STATE, meters } from './hud.ts';
+import { nextSpeed, SPEED_FACTORS, type SpeedFactor } from './world/pace.ts';
 import { createWorld, type World } from './world/scene.ts';
 
 /** The rover has no real camera: these stand in for what it would send back. */
@@ -18,17 +19,17 @@ const PICTURE_EXPOSURE_MS = 900;
 
 const hud = createHud();
 
-function startWorld(): World | null {
+async function startWorld(): Promise<World | null> {
   try {
-    return createWorld(byId('viewport'));
+    return await createWorld(byId('viewport'));
   } catch (cause) {
     console.error(cause);
-    hud.fail('This browser could not start WebGL, which the 3D view needs.');
+    hud.fail('The 3D view could not start. It needs WebGL and the map image.');
     return null;
   }
 }
 
-const world = startWorld();
+const world = await startWorld();
 if (world) runMission(world);
 
 function runMission(world: World): void {
@@ -62,9 +63,8 @@ function runMission(world: World): void {
   function execute(instruction: RoverInstruction): void {
     switch (instruction.type) {
       case INSTRUCTION_TYPE.MOVE: {
-        const seconds = (instruction.etaMs / 1000).toFixed(1);
-        hud.log(`#${instruction.line} New path: ${instruction.waypoints.length} waypoints in ${seconds} s`);
-        world.drive(instruction.waypoints, instruction.etaMs, () => report());
+        const length = world.drive(instruction.waypoints, instruction.etaMs, () => report());
+        hud.log(`#${instruction.line} New path: ${meters(length)}`);
         break;
       }
       case INSTRUCTION_TYPE.TAKE_PICTURE:
@@ -84,6 +84,8 @@ function runMission(world: World): void {
     mission++;
     picturesTaken = 0;
     world.reset();
+    // A new mission starts from the view of the whole map.
+    setFollowing(false);
     hud.clear();
     hud.setLink(LINK_STATE.ONLINE);
 
@@ -109,10 +111,20 @@ function runMission(world: World): void {
   });
 
   const followButton = byId<HTMLButtonElement>('toggle-follow');
-  followButton.addEventListener('click', () => {
-    const following = followButton.getAttribute('aria-pressed') !== 'true';
+  function setFollowing(following: boolean): void {
     followButton.setAttribute('aria-pressed', String(following));
     world.setFollowing(following);
+  }
+  followButton.addEventListener('click', () => {
+    setFollowing(followButton.getAttribute('aria-pressed') !== 'true');
+  });
+
+  let speed: SpeedFactor = SPEED_FACTORS[0];
+  const speedButton = byId<HTMLButtonElement>('speed');
+  speedButton.addEventListener('click', () => {
+    speed = nextSpeed(speed);
+    speedButton.textContent = `Speed ${speed}x`;
+    world.setSpeed(speed);
   });
 
   byId<HTMLButtonElement>('restart').addEventListener('click', () => {

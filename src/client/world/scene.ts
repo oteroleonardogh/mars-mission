@@ -1,36 +1,32 @@
 import {
   ACESFilmicToneMapping,
-  BoxGeometry,
   BufferGeometry,
   Color,
   DirectionalLight,
   DoubleSide,
-  EdgesGeometry,
   Float32BufferAttribute,
   HemisphereLight,
-  LineBasicMaterial,
-  LineSegments,
   Mesh,
   MeshBasicMaterial,
-  MeshStandardMaterial,
-  PerspectiveCamera,
-  PlaneGeometry,
   Points,
   PointsMaterial,
   RingGeometry,
   Scene,
-  SRGBColorSpace,
-  TextureLoader,
   Vector3,
   WebGLRenderer,
+  type BufferAttribute,
 } from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 
 import type { MapPoint } from '../../shared/protocol.ts';
-import { MAP_IMAGE, MAP_SIZE, MISSION_START, toMap, toWorld } from './map.ts';
+import { MISSION_START, toMap, toWorld } from './map.ts';
+import { moveDurationMs, SPEED_FACTORS, type SpeedFactor } from './pace.ts';
+import type { HeightAt } from './relief.ts';
 import { createRover } from './rover.ts';
 import { createLeg, type Leg, type LegMaterials } from './route.ts';
+import { createTerrain } from './terrain.ts';
+import { createTether } from './tether.ts';
+import { createView } from './view.ts';
 
 /** What the rover knows about its own drive. Distances are in map units. */
 export interface Telemetry {
@@ -44,12 +40,17 @@ export interface Telemetry {
 export interface World {
   /** Puts the rover back on the landing site and forgets every leg. */
   reset(): void;
-  /** Drives a route in `etaMs`. `onArrival` runs once, unless the world is reset first. */
-  drive(waypoints: MapPoint[], etaMs: number, onArrival: () => void): void;
+  /**
+   * Drives a route in `etaMs`, or longer when that would break the speed limit.
+   * `onArrival` runs once, unless the world is reset first. Returns the length in map units.
+   */
+  drive(waypoints: MapPoint[], etaMs: number, onArrival: () => void): number;
   /** Fires the rover's camera flash. */
   takePicture(): void;
   setPaused(paused: boolean): void;
-  /** When following, the camera keeps the rover in the middle of the view. */
+  /** Changes how fast the mission runs, also in the middle of a move. */
+  setSpeed(factor: SpeedFactor): void;
+  /** Zooms in on the rover and keeps it in the middle, or goes back to the whole map. */
   setFollowing(following: boolean): void;
   /** Where the rover is, in map space. */
   location(): MapPoint;
@@ -59,149 +60,119 @@ export interface World {
 
 interface ActiveLeg {
   leg: Leg;
+  /** The ETA of the program, before the speed limit and the speed control. */
   etaMs: number;
+  durationMs: number;
   elapsedMs: number;
   onArrival: () => void;
 }
 
 /** How much of the leg is done, from 0 to 1. A leg with no duration is done at once. */
 function legProgress(active: ActiveLeg): number {
-  return active.etaMs > 0 ? Math.min(active.elapsedMs / active.etaMs, 1) : 1;
+  return active.durationMs > 0 ? Math.min(active.elapsedMs / active.durationMs, 1) : 1;
 }
 
-const SLAB_THICKNESS = 14;
-// Steep and from the south, so north is up and the labels on the map read normally.
-const CAMERA_OFFSET = new Vector3(0, 250, 150);
-const SUN_OFFSET = new Vector3(-120, 220, -90);
-/** How quickly the camera catches up with the rover. Higher is tighter. */
-const FOLLOW_RATE = 4;
+/** From the north-west and low, like the light in the photo, so slopes stand out. */
+const SUN_DIRECTION = new Vector3(-1, 1.05, -0.75).normalize();
+const SUN_DISTANCE = 900;
+/** The sharp shadow area covers what is on screen, between these half sizes in map units. */
+const SHADOW_REACH = { min: 30, max: 620 } as const;
+const LANDING_RING = { inner: 6.5, outer: 9.5, lift: 0.4 } as const;
+/** Half the distance used to measure the slope under the rover. */
+const SLOPE_STEP = 0.8;
+const STAR_FIELD = { count: 900, width: 3000, height: 2000, distance: 4500 } as const;
 /** A frame never advances the mission by more than this, even after the tab was in the background. */
 const MAX_FRAME_SECONDS = 0.1;
 
+/** Stars on a backdrop measured in pixels: it travels with the camera and never zooms. */
 function createStars(): Points {
   const positions: number[] = [];
-  const direction = new Vector3();
-  for (let star = 0; star < 1800; star++) {
-    direction.randomDirection().multiplyScalar(2600 + Math.random() * 900);
-    positions.push(direction.x, direction.y, direction.z);
+  for (let star = 0; star < STAR_FIELD.count; star++) {
+    const x = (Math.random() - 0.5) * STAR_FIELD.width;
+    const y = (Math.random() - 0.5) * STAR_FIELD.height;
+    positions.push(x, y, 0);
   }
 
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
   const material = new PointsMaterial({
     color: 0xffffff,
-    size: 1.6,
+    size: 1.4,
     sizeAttenuation: false,
     transparent: true,
-    opacity: 0.75,
+    opacity: 0.5,
   });
-  return new Points(geometry, material);
+  const stars = new Points(geometry, material);
+  stars.position.z = -STAR_FIELD.distance;
+  return stars;
 }
 
-/** The traverse map as a slab, like a model on a mission control table. */
-function createTerrain(renderer: WebGLRenderer, scene: Scene): void {
-  const cropped = MAP_IMAGE.titleBand / MAP_IMAGE.height;
-  const depth = MAP_SIZE.depth * (1 - cropped);
-  const centerX = MAP_SIZE.width / 2;
-  const centerZ = MAP_SIZE.depth * cropped + depth / 2;
-
-  const texture = new TextureLoader().load(MAP_IMAGE.url);
-  texture.colorSpace = SRGBColorSpace;
-  texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  texture.repeat.set(1, 1 - cropped);
-
-  const surface = new Mesh(
-    new PlaneGeometry(MAP_SIZE.width, depth),
-    new MeshStandardMaterial({ map: texture, roughness: 1, metalness: 0 }),
-  );
-  surface.rotation.x = -Math.PI / 2;
-  surface.position.set(centerX, 0, centerZ);
-  surface.receiveShadow = true;
-  scene.add(surface);
-
-  const slabGeometry = new BoxGeometry(MAP_SIZE.width + 10, SLAB_THICKNESS, depth + 10);
-  const slab = new Mesh(slabGeometry, new MeshStandardMaterial({ color: 0x24120c, roughness: 0.9 }));
-  slab.position.set(centerX, -SLAB_THICKNESS / 2 - 0.05, centerZ);
-  scene.add(slab);
-
-  const rim = new LineSegments(
-    new EdgesGeometry(slabGeometry),
-    new LineBasicMaterial({ color: 0xff8a4c, transparent: true, opacity: 0.4 }),
-  );
-  rim.position.copy(slab.position);
-  scene.add(rim);
+/** The landing site, marked like the red circle of the original map, draped over the ground. */
+function createLandingSite(center: Vector3, heightAt: HeightAt): Mesh {
+  const geometry = new RingGeometry(LANDING_RING.inner, LANDING_RING.outer, 64);
+  geometry.rotateX(-Math.PI / 2).translate(center.x, 0, center.z);
+  const positions = geometry.getAttribute('position') as BufferAttribute;
+  for (let vertex = 0; vertex < positions.count; vertex++) {
+    const ground = heightAt(positions.getX(vertex), positions.getZ(vertex));
+    positions.setY(vertex, ground + LANDING_RING.lift);
+  }
+  return new Mesh(geometry, new MeshBasicMaterial({ color: 0xff1f2e, side: DoubleSide }));
 }
 
-export function createWorld(container: HTMLElement): World {
+/** Loads the map and builds the scene. Rejects when WebGL or the map image is not available. */
+export async function createWorld(container: HTMLElement): Promise<World> {
   const renderer = new WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
+  const terrain = await createTerrain(renderer);
+  const { heightAt } = terrain;
   container.append(renderer.domElement);
 
   const scene = new Scene();
   scene.background = new Color(0x05060a);
-  scene.add(createStars());
-  createTerrain(renderer, scene);
+  scene.add(terrain.object);
 
-  scene.add(new HemisphereLight(0xffe2c4, 0x2a1a14, 1.4));
-  const sun = new DirectionalLight(0xfff1dc, 2.4);
+  scene.add(new HemisphereLight(0xffe2c4, 0x4a3024, 1.3));
+  const sun = new DirectionalLight(0xfff1dc, 3.4);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  sun.shadow.camera.left = sun.shadow.camera.bottom = -45;
-  sun.shadow.camera.right = sun.shadow.camera.top = 45;
+  sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.camera.near = 1;
-  sun.shadow.camera.far = 700;
+  sun.shadow.camera.far = SUN_DISTANCE * 2;
   scene.add(sun, sun.target);
 
   const start = toWorld(MISSION_START);
-
-  // The landing site, marked like the red circle of the original map.
-  const landingSite = new Mesh(
-    new RingGeometry(9, 10.2, 64),
-    new MeshBasicMaterial({ color: 0xff6060, side: DoubleSide }),
-  );
-  landingSite.rotation.x = -Math.PI / 2;
-  landingSite.position.copy(start).setY(0.25);
-  scene.add(landingSite);
-
-  // A straight green line from the landing site to the rover: the distance on the display.
-  const tetherGeometry = new PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-  const tether = new Mesh(
-    tetherGeometry,
-    new MeshBasicMaterial({ color: 0x30d030, transparent: true, opacity: 0.6, depthWrite: false }),
-  );
-  scene.add(tether);
+  start.setY(heightAt(start.x, start.z));
+  scene.add(createLandingSite(start, heightAt));
+  const tether = createTether(start, heightAt);
+  scene.add(tether.object);
 
   const legMaterials: LegMaterials = {
-    planned: new LineMaterial({
-      color: 0xfff0f0,
-      linewidth: 2,
-      transparent: true,
-      opacity: 0.5,
-      depthWrite: false,
-    }),
-    travelled: new LineMaterial({ color: 0xffb066, linewidth: 3.5 }),
+    planned: new LineMaterial({ color: 0xf4e6dc, linewidth: 2 }),
+    travelled: new LineMaterial({ color: 0xffd23f, linewidth: 3.5 }),
   };
 
+  const up = new Vector3();
+  /** The direction square to the ground, which the rover leans with. */
+  function upAt({ x, z }: Vector3): Vector3 {
+    const eastward = heightAt(x + SLOPE_STEP, z) - heightAt(x - SLOPE_STEP, z);
+    const southward = heightAt(x, z + SLOPE_STEP) - heightAt(x, z - SLOPE_STEP);
+    return up.set(-eastward, 2 * SLOPE_STEP, -southward).normalize();
+  }
+
   const rover = createRover();
-  rover.place(start, 0);
+  rover.place(start, 0, upAt(start));
   scene.add(rover.object);
 
-  const camera = new PerspectiveCamera(45, 1, 2, 8000);
-  camera.position.copy(start).add(CAMERA_OFFSET);
-  const controls = new OrbitControls(camera, renderer.domElement);
-  controls.target.copy(start);
-  controls.enableDamping = true;
-  controls.enablePan = false;
-  controls.minDistance = 30;
-  controls.maxDistance = 1500;
-  controls.maxPolarAngle = Math.PI * 0.47;
+  const view = createView(renderer.domElement, terrain.bounds);
+  const { camera } = view;
+  const stars = createStars();
+  scene.add(camera.add(stars));
 
   const legs: Leg[] = [];
   let active: ActiveLeg | null = null;
   let paused = false;
-  let following = true;
+  let speed: SpeedFactor = SPEED_FACTORS[0];
 
   function resize(): void {
     const width = container.clientWidth;
@@ -209,8 +180,7 @@ export function createWorld(container: HTMLElement): World {
     if (width === 0 || height === 0) return;
 
     renderer.setSize(width, height);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    view.resize(width, height);
     legMaterials.planned.resolution.set(width, height);
     legMaterials.travelled.resolution.set(width, height);
   }
@@ -218,7 +188,6 @@ export function createWorld(container: HTMLElement): World {
   resize();
 
   const position = start.clone();
-  const cameraStep = new Vector3();
 
   function advanceLeg(deltaSeconds: number): void {
     if (!active || paused) return;
@@ -226,7 +195,7 @@ export function createWorld(container: HTMLElement): World {
     active.elapsedMs += deltaSeconds * 1000;
     const progress = legProgress(active);
     const heading = active.leg.sample(progress, position);
-    rover.driveTo(position, heading, deltaSeconds);
+    rover.driveTo(position, heading, upAt(position), deltaSeconds);
     active.leg.showProgress(progress);
 
     if (progress >= 1) {
@@ -236,27 +205,23 @@ export function createWorld(container: HTMLElement): World {
     }
   }
 
-  function updateTether(): void {
-    const reach = rover.object.position.distanceTo(start);
-    tether.visible = reach > 0.01;
-    tether.position.lerpVectors(start, rover.object.position, 0.5).setY(0.2);
-    tether.scale.set(0.8, 1, Math.max(reach, 0.01));
-    tether.rotation.y = Math.atan2(rover.object.position.x - start.x, rover.object.position.z - start.z);
+  /** The distance on the map, whatever the hills in between. */
+  function distanceFromStart(): number {
+    return Math.hypot(rover.object.position.x - start.x, rover.object.position.z - start.z);
   }
 
-  function followRover(deltaSeconds: number): void {
-    if (following) {
-      cameraStep
-        .subVectors(rover.object.position, controls.target)
-        .multiplyScalar(1 - Math.exp(-FOLLOW_RATE * deltaSeconds));
-      controls.target.add(cameraStep);
-      camera.position.add(cameraStep);
-    }
-    controls.update();
-
-    // The shadow camera is small and travels with the rover, so the shadow stays sharp.
-    sun.target.position.copy(rover.object.position);
-    sun.position.copy(rover.object.position).add(SUN_OFFSET);
+  /** The shadow area covers what is on screen, so shadows are as sharp as they can be. */
+  function updateSun(): void {
+    const visible = Math.hypot(camera.right, camera.top) / camera.zoom;
+    const reach = Math.min(Math.max(visible, SHADOW_REACH.min), SHADOW_REACH.max);
+    const frustum = sun.shadow.camera;
+    frustum.left = frustum.bottom = -reach;
+    frustum.right = frustum.top = reach;
+    frustum.updateProjectionMatrix();
+    // Slopes shade themselves in stripes unless the bias grows with the size of a shadow pixel.
+    sun.shadow.normalBias = (reach / sun.shadow.mapSize.x) * 3;
+    sun.target.position.copy(view.target);
+    sun.position.copy(view.target).addScaledVector(SUN_DIRECTION, SUN_DISTANCE);
   }
 
   let lastFrame = performance.now();
@@ -266,9 +231,11 @@ export function createWorld(container: HTMLElement): World {
     lastFrame = now;
 
     advanceLeg(deltaSeconds);
-    rover.animate(deltaSeconds);
-    updateTether();
-    followRover(deltaSeconds);
+    tether.stretchTo(rover.object.position);
+    view.update(rover.object.position, deltaSeconds);
+    rover.animate(deltaSeconds, camera.zoom);
+    stars.scale.setScalar(1 / camera.zoom);
+    updateSun();
     renderer.render(scene, camera);
 
     const here = toMap(rover.object.position);
@@ -276,7 +243,7 @@ export function createWorld(container: HTMLElement): World {
       offset: { x: here.x - MISSION_START.x, y: here.y - MISSION_START.y },
       legLength: active?.leg.length ?? 0,
       legTravelled: active ? active.leg.length * legProgress(active) : 0,
-      distanceFromStart: rover.object.position.distanceTo(start),
+      distanceFromStart: distanceFromStart(),
     });
   });
 
@@ -288,14 +255,16 @@ export function createWorld(container: HTMLElement): World {
       legs.length = 0;
       active = null;
       position.copy(start);
-      rover.place(start, 0);
+      rover.place(start, 0, upAt(start));
     },
 
     drive(waypoints, etaMs, onArrival) {
-      const leg = createLeg(waypoints, legMaterials);
+      const leg = createLeg(waypoints, legMaterials, heightAt);
       legs.push(leg);
       scene.add(leg.object);
-      active = { leg, etaMs, elapsedMs: 0, onArrival };
+      const durationMs = moveDurationMs(leg.length, etaMs, speed);
+      active = { leg, etaMs, durationMs, elapsedMs: 0, onArrival };
+      return leg.length;
     },
 
     takePicture() {
@@ -306,9 +275,17 @@ export function createWorld(container: HTMLElement): World {
       paused = nextPaused;
     },
 
-    setFollowing(nextFollowing) {
-      following = nextFollowing;
-      controls.enablePan = !nextFollowing;
+    setSpeed(factor) {
+      speed = factor;
+      if (!active) return;
+      // The rover stays where it is on the route; only the time left changes.
+      const progress = legProgress(active);
+      active.durationMs = moveDurationMs(active.leg.length, active.etaMs, factor);
+      active.elapsedMs = progress * active.durationMs;
+    },
+
+    setFollowing(following) {
+      view.setFollowing(following);
     },
 
     location() {

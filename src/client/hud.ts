@@ -36,7 +36,8 @@ export function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   return element as T;
 }
 
-function meters(units: number): string {
+/** A distance in map units as text, for example "12.3 m". */
+export function meters(units: number): string {
   return `${(units * METERS_PER_UNIT).toFixed(1)} m`;
 }
 

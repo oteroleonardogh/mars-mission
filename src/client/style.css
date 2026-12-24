@@ -253,8 +253,13 @@ button[aria-pressed='true'] {
     padding: 10px 12px;
   }
 
+  /* All the buttons fit in one row, so they stay clear of the map. */
+  .controls {
+    gap: 6px;
+  }
+
   button {
-    padding: 7px 12px;
+    padding: 7px 8px;
   }
 
   .log-panel {

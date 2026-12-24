@@ -97,3 +97,28 @@ test('a route that goes nowhere has no heading, no length and nothing to draw', 
   assert.equal(leg.object.children.length, 0);
   leg.showProgress(1);
 });
+
+test('both lines follow the surface while the length stays a flat map distance', () => {
+  const slope = (x: number): number => x * 0.5;
+  const leg = createLeg(
+    [
+      { x: 0, y: 0 },
+      { x: 10, y: 0 },
+    ],
+    materials,
+    slope,
+  );
+  assert.equal(leg.length, 10);
+  assert.equal(leg.object.children.length, 2);
+
+  for (const line of leg.object.children as Line2[]) {
+    const starts = line.geometry.getAttribute('instanceStart');
+    assert.ok(starts.count > 1, 'the line has points between the waypoints');
+    const lift = starts.getY(0) - slope(starts.getX(0));
+    assert.ok(lift > 0, 'the line is above the surface');
+    for (let piece = 0; piece < starts.count; piece++) {
+      const above = starts.getY(piece) - slope(starts.getX(piece));
+      assert.ok(Math.abs(above - lift) < 1e-4, `piece ${piece} is ${above} above the surface`);
+    }
+  }
+});
