@@ -10,6 +10,12 @@ export const ISOMETRIC_DIRECTION = new Vector3(1, 1, 1).normalize();
 /** The free space around the map, as a share of the window. */
 const MARGIN = 0.03;
 
+/**
+ * A window shorter than the buttons would leave no room at all: the zoom would be zero or
+ * negative, and the camera would end up at NaN.
+ */
+const MIN_FREE_HEIGHT = 1;
+
 const FORWARD = ISOMETRIC_DIRECTION.clone().negate();
 const RIGHT = new Vector3().crossVectors(FORWARD, new Vector3(0, 1, 0)).normalize();
 const UP = new Vector3().crossVectors(RIGHT, FORWARD);
@@ -36,7 +42,7 @@ function extentAlong(size: Vector3, axis: Vector3): number {
 /** The closest isometric view that shows the whole box above the buttons. */
 export function frameBox(box: Box3, view: WindowSize): Framing {
   const size = box.getSize(new Vector3());
-  const freeHeight = view.height - view.bottomInset;
+  const freeHeight = Math.max(view.height - view.bottomInset, MIN_FREE_HEIGHT);
   const share = 1 - 2 * MARGIN;
   const zoom = Math.min(
     (view.width * share) / extentAlong(size, RIGHT),

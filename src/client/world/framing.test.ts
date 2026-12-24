@@ -58,3 +58,10 @@ for (const [width, height] of WINDOWS) {
     assert.ok(tightest < 0.08, 'one of the two directions is filled');
   });
 }
+
+test('a window shorter than the buttons still gives a usable view', () => {
+  const view = frameBox(MAP, { width: 300, height: 40, bottomInset: CONTROLS_HEIGHT });
+
+  assert.ok(Number.isFinite(view.zoom) && view.zoom > 0, `zoom ${view.zoom}`);
+  assert.ok([view.target.x, view.target.y, view.target.z].every(Number.isFinite));
+});
