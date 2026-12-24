@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, type Server as HttpServer } from 'node:http';
 import path from 'node:path';
 
 import express from 'express';
@@ -16,49 +16,72 @@ import {
 } from './mission/mongoose-instruction-repository.ts';
 import { attachMissionGateway, type MissionServer } from './mission/socket-gateway.ts';
 
+/** Everything that has to be stopped again when the process ends. */
+interface MissionControl {
+  server: HttpServer;
+  io: MissionServer;
+  /** Stops whatever serves the browser app. Only Vite has something to stop. */
+  closeClient(): Promise<void>;
+}
+
 const root = path.resolve(import.meta.dirname, '../..');
 const config = loadConfig();
 
-let database: Database;
-try {
-  database = await connectDatabase(config.mongoUri);
-} catch (error) {
-  // The message already says what to do; a stack trace would only bury it.
-  console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
-console.log(`Database: ${database.description}`);
 
-const steps: unknown = JSON.parse(await readFile(path.join(root, 'data/program-1.json'), 'utf8'));
-const seeded = await seedProgram(DEFAULT_PROGRAM, steps);
-console.log(seeded ? 'Mars Rover program loaded in DB' : 'Mars Rover program already loaded in DB');
+async function createMissionControl(): Promise<MissionControl> {
+  const steps: unknown = JSON.parse(await readFile(path.join(root, 'data/program-1.json'), 'utf8'));
+  const seeded = await seedProgram(DEFAULT_PROGRAM, steps);
+  console.log(seeded ? 'Mars Rover program loaded in DB' : 'Mars Rover program already loaded in DB');
 
-const repository = createMongooseInstructionRepository();
-const app = createHttpApp(repository);
-const server = createServer(app);
-const io: MissionServer = new Server(server);
-attachMissionGateway(io, repository);
+  const repository = createMongooseInstructionRepository();
+  const app = createHttpApp(repository);
+  const server = createServer(app);
+  const io: MissionServer = new Server(server);
+  attachMissionGateway(io, repository);
 
-/** Stops whatever serves the browser app. Only Vite has something to stop. */
-let closeClient: () => Promise<void> = async () => {};
+  if (config.dev) {
+    // One process, one port: Vite runs inside Express and shares its HTTP server for hot reload.
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      root,
+      appType: 'spa',
+      server: { middlewareMode: true, hmr: { server } },
+    });
+    app.use(vite.middlewares);
+    return { server, io, closeClient: () => vite.close() };
+  }
 
-if (config.dev) {
-  // One process, one port: Vite runs inside Express and shares its HTTP server for hot reload.
-  const { createServer: createViteServer } = await import('vite');
-  const vite = await createViteServer({
-    root,
-    appType: 'spa',
-    server: { middlewareMode: true, hmr: { server } },
-  });
-  app.use(vite.middlewares);
-  closeClient = () => vite.close();
-} else {
   const clientDir = path.join(root, 'dist/client');
   if (!existsSync(path.join(clientDir, 'index.html'))) {
     throw new Error('The browser app is not built yet. Run "npm start" or "npm run build" first.');
   }
   app.use(express.static(clientDir));
+  return { server, io, closeClient: async () => {} };
 }
+
+// A failed start ends in one line that says what to do: a stack trace would only bury it.
+let database: Database;
+try {
+  database = await connectDatabase(config.mongoUri);
+} catch (error) {
+  console.error(messageOf(error));
+  process.exit(1);
+}
+console.log(`Database: ${database.description}`);
+
+let missionControl: MissionControl;
+try {
+  missionControl = await createMissionControl();
+} catch (error) {
+  console.error(`Mission control could not start: ${messageOf(error)}`);
+  // The database is already up: stop it, or an in-memory MongoDB would be left running.
+  await database.close().catch(() => undefined);
+  process.exit(1);
+}
+const { server, io, closeClient } = missionControl;
 
 server.on('error', (error: NodeJS.ErrnoException) => {
   if (error.code === 'EADDRINUSE') {
@@ -70,7 +93,7 @@ server.on('error', (error: NodeJS.ErrnoException) => {
   void shutdown();
 });
 
-server.listen(config.port, () => {
+server.listen(config.port, config.host, () => {
   console.log(`Mars mission control listening on http://localhost:${config.port}`);
 });
 
@@ -80,9 +103,15 @@ async function shutdown(): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
 
-  await closeClient();
-  await io.close();
-  await database.close();
+  // Every part is stopped even if an earlier one fails, so the database is never left running.
+  for (const stop of [closeClient, () => io.close(), () => database.close()]) {
+    try {
+      await stop();
+    } catch (error) {
+      console.error('Mission control did not stop cleanly', error);
+      process.exitCode = 1;
+    }
+  }
   console.log('Mars mission control stopped');
 }
 

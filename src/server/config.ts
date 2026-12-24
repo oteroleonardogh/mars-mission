@@ -1,5 +1,7 @@
 export interface Config {
   port: number;
+  /** The network interface to listen on. The default keeps the app on this machine. */
+  host: string;
   /** Connection string of a real MongoDB. Undefined means "use an in-memory one". */
   mongoUri: string | undefined;
   /** True in `npm run dev`: the browser app is served by Vite with hot reload. */
@@ -7,6 +9,7 @@ export interface Config {
 }
 
 const DEFAULT_PORT = 8080;
+const DEFAULT_HOST = '127.0.0.1';
 
 export function loadConfig(
   env: NodeJS.ProcessEnv = process.env,
@@ -19,6 +22,7 @@ export function loadConfig(
 
   return {
     port,
+    host: env.HOST || DEFAULT_HOST,
     mongoUri: env.MONGODB_URI || undefined,
     dev: argv.includes('--dev'),
   };

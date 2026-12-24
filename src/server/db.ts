@@ -61,7 +61,12 @@ export async function connectDatabase(
       { cause },
     );
   }
-  await mongoose.connect(memoryServer.getUri('mars_mission'));
+  try {
+    await mongoose.connect(memoryServer.getUri('mars_mission'));
+  } catch (cause) {
+    await memoryServer.stop().catch(() => undefined);
+    throw new Error(`Could not connect to the in-memory MongoDB (${reason(cause)}).`, { cause });
+  }
 
   return {
     description: 'in-memory MongoDB (data is lost on exit; set MONGODB_URI to keep it)',

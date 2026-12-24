@@ -64,6 +64,11 @@ interface ActiveLeg {
   onArrival: () => void;
 }
 
+/** How much of the leg is done, from 0 to 1. A leg with no duration is done at once. */
+function legProgress(active: ActiveLeg): number {
+  return active.etaMs > 0 ? Math.min(active.elapsedMs / active.etaMs, 1) : 1;
+}
+
 const SLAB_THICKNESS = 14;
 // Steep and from the south, so north is up and the labels on the map read normally.
 const CAMERA_OFFSET = new Vector3(0, 250, 150);
@@ -219,7 +224,7 @@ export function createWorld(container: HTMLElement): World {
     if (!active || paused) return;
 
     active.elapsedMs += deltaSeconds * 1000;
-    const progress = active.etaMs > 0 ? Math.min(active.elapsedMs / active.etaMs, 1) : 1;
+    const progress = legProgress(active);
     const heading = active.leg.sample(progress, position);
     rover.driveTo(position, heading, deltaSeconds);
     active.leg.showProgress(progress);
@@ -270,7 +275,7 @@ export function createWorld(container: HTMLElement): World {
     world.onTelemetry?.({
       offset: { x: here.x - MISSION_START.x, y: here.y - MISSION_START.y },
       legLength: active?.leg.length ?? 0,
-      legTravelled: active ? active.leg.length * Math.min(active.elapsedMs / active.etaMs, 1) : 0,
+      legTravelled: active ? active.leg.length * legProgress(active) : 0,
       distanceFromStart: rover.object.position.distanceTo(start),
     });
   });

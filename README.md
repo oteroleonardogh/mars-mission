@@ -19,7 +19,7 @@ npm start
 
 Then open <http://localhost:8080>. The rover lands, gets its program and starts driving.
 
-> **First start only:** the app downloads a MongoDB binary (about 85 MB) to run an in-memory database. Later starts are immediate. No internet on that first start? Point `MONGODB_URI` at a MongoDB you already have (see [Configuration](#configuration)).
+> **First start only:** the app downloads a MongoDB binary (about 85 MB) to run an in-memory database. Later starts skip the download. No internet on that first start? Point `MONGODB_URI` at a MongoDB you already have (see [Configuration](#configuration)).
 
 ## What happens on screen
 
@@ -55,10 +55,17 @@ Everything is optional. Set these as environment variables.
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `PORT` | `8080` | Port the app listens on |
+| `HOST` | `127.0.0.1` | Network interface to listen on. The default keeps the app on your machine; `0.0.0.0` opens it to your network |
 | `MONGODB_URI` | not set | A MongoDB to use instead of the in-memory one, so the data survives a restart |
 
 ```bash
 MONGODB_URI=mongodb://localhost:27017/mars_mission npm start
+```
+
+On Windows PowerShell:
+
+```powershell
+$env:MONGODB_URI = "mongodb://localhost:27017/mars_mission"; npm start
 ```
 
 ## HTTP API
@@ -85,6 +92,8 @@ Coordinates are points on the map, which is 614 by 760. One unit is about 11.5 m
 
 ```text
 data/                 The rover program
+design/               Source file of the map
+doc/                  Screenshot and abstract
 public/img/           Map and pictures
 src/shared/           Message types and the path parser, used by both sides
 src/server/           Express, Socket.IO and the database

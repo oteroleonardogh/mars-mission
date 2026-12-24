@@ -20,15 +20,15 @@
     "mongodb-memory-server": "^12.1.0",
     "mongoose": "^9.13.6",
     "socket.io": "^4.8.4",
-    "tsx": "^4.23.16"
+    "socket.io-client": "^4.8.4",
+    "three": "^0.188.0",
+    "tsx": "^4.23.16",
+    "vite": "^8.4.5"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^22.20.8",
     "@types/three": "^0.188.0",
-    "socket.io-client": "^4.8.4",
-    "three": "^0.188.0",
-    "typescript": "^7.1.2",
-    "vite": "^8.4.5"
+    "typescript": "^7.1.2"
   }
 }

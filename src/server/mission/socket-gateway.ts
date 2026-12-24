@@ -14,6 +14,8 @@ export interface RoverSocketData {
   nickname?: string;
 }
 
+const MAX_LOGGED_PICTURE_LENGTH = 200;
+
 export type MissionServer = Server<
   RoverToServerEvents,
   ServerToRoverEvents,
@@ -49,7 +51,11 @@ export function attachMissionGateway(
       if (socket.data.nickname !== ROVER_NICKNAME || !isLocationReport(report)) return;
 
       logger.info(`${ROVER_NICKNAME} sent location: (${report.x}, ${report.y})`);
-      if (report.picture) logger.info(`Picture received with last location: ${report.picture}`);
+      if (report.picture) {
+        // The name comes from the network: keep it short and on one line in the log.
+        const picture = JSON.stringify(report.picture.slice(0, MAX_LOGGED_PICTURE_LENGTH));
+        logger.info(`Picture received with last location: ${picture}`);
+      }
 
       try {
         const instruction = await session.nextInstruction(report);
