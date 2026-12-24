@@ -8,6 +8,9 @@
   --online: #4ade80;
   --offline: #f87171;
   --distance: #5fe35f;
+  --gap: 16px;
+  --left-column: 330px;
+  --right-column: 210px;
 
   color-scheme: dark;
   font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -67,13 +70,13 @@ figure {
 }
 
 .column-left {
-  left: 16px;
-  width: 330px;
+  left: var(--gap);
+  width: var(--left-column);
 }
 
 .column-right {
-  right: 16px;
-  width: 210px;
+  right: var(--gap);
+  width: var(--right-column);
 }
 
 .panel {
@@ -139,6 +142,7 @@ h2 {
 .telemetry dd {
   font-variant-numeric: tabular-nums;
   text-align: right;
+  white-space: nowrap;
 }
 
 .telemetry .distance {
@@ -198,13 +202,16 @@ h2 {
   }
 }
 
+/* The buttons sit in the gap between the two columns, so they never land on a panel. */
 .controls {
   position: fixed;
-  bottom: 16px;
-  left: 50%;
+  right: calc(var(--right-column) + 2 * var(--gap));
+  bottom: var(--gap);
+  left: calc(var(--left-column) + 2 * var(--gap));
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  transform: translateX(-50%);
+  justify-content: center;
 }
 
 button {
@@ -232,6 +239,29 @@ button[aria-pressed='true'] {
   color: var(--accent);
 }
 
+/* A smaller window gets slimmer panels, so the 3D view keeps most of the space. */
+@media (width < 1100px) {
+  :root {
+    --gap: 12px;
+    --left-column: 300px;
+    --right-column: 156px;
+
+    font-size: 13px;
+  }
+
+  .panel {
+    padding: 10px 12px;
+  }
+
+  button {
+    padding: 7px 12px;
+  }
+
+  .log-panel {
+    max-height: 26vh;
+  }
+}
+
 @media (width < 760px) {
   .column-right,
   .log-panel {
@@ -239,7 +269,12 @@ button[aria-pressed='true'] {
   }
 
   .column-left {
-    right: 16px;
+    right: var(--gap);
     width: auto;
+  }
+
+  .controls {
+    right: var(--gap);
+    left: var(--gap);
   }
 }
