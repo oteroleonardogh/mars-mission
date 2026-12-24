@@ -7,7 +7,7 @@ import express from 'express';
 import { Server } from 'socket.io';
 
 import { loadConfig } from './config.ts';
-import { connectDatabase } from './db.ts';
+import { connectDatabase, type Database } from './db.ts';
 import { createHttpApp } from './http.ts';
 import { DEFAULT_PROGRAM } from './mission/mission-control.ts';
 import {
@@ -19,7 +19,14 @@ import { attachMissionGateway, type MissionServer } from './mission/socket-gatew
 const root = path.resolve(import.meta.dirname, '../..');
 const config = loadConfig();
 
-const database = await connectDatabase(config.mongoUri);
+let database: Database;
+try {
+  database = await connectDatabase(config.mongoUri);
+} catch (error) {
+  // The message already says what to do; a stack trace would only bury it.
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+}
 console.log(`Database: ${database.description}`);
 
 const steps: unknown = JSON.parse(await readFile(path.join(root, 'data/program-1.json'), 'utf8'));
@@ -76,6 +83,7 @@ async function shutdown(): Promise<void> {
   await closeClient();
   await io.close();
   await database.close();
+  console.log('Mars mission control stopped');
 }
 
 process.once('SIGINT', () => void shutdown());

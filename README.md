@@ -19,7 +19,7 @@ npm start
 
 Then open <http://localhost:8080>. The rover lands, gets its program and starts driving.
 
-> **First start only:** the app downloads a MongoDB binary (about 85 MB) to run an in-memory database. Later starts are immediate.
+> **First start only:** the app downloads a MongoDB binary (about 85 MB) to run an in-memory database. Later starts are immediate. No internet on that first start? Point `MONGODB_URI` at a MongoDB you already have (see [Configuration](#configuration)).
 
 ## What happens on screen
 
