@@ -11,8 +11,8 @@ It is a small demo of [Express](https://expressjs.com/), [Socket.IO](https://soc
 You need [Node.js](https://nodejs.org/) 22.12 or newer. Nothing else: there is no database to install.
 
 ```bash
-git clone https://github.com/oteroleonardogh/raphael-socket.io-express-mongoose.git
-cd raphael-socket.io-express-mongoose
+git clone https://github.com/oteroleonardogh/mars-mission.git
+cd mars-mission
 npm install
 npm start
 ```
