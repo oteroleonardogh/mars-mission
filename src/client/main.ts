@@ -10,13 +10,24 @@ import {
   type ServerToRoverEvents,
 } from '../shared/protocol.ts';
 import { byId, createHud, LINK_STATE, meters } from './hud.ts';
+import { createGate } from './landing-gate.ts';
 import { createMarkers } from './markers.ts';
+import { LANDING_PHASE, type LandingPhase } from './world/landing.ts';
 import { nextSpeed, SPEED_FACTORS, type SpeedFactor } from './world/pace.ts';
 import { createWorld, type World } from './world/scene.ts';
 
 /** The rover has no real camera: these stand in for what it would send back. */
 const PICTURES = ['/img/life_on_mars.jpg', '/img/mars3.jpg', '/img/080309_mars_3.jpg'] as const;
 const PICTURE_EXPOSURE_MS = 900;
+
+const LANDING_LOG: Record<LandingPhase, string> = {
+  [LANDING_PHASE.DESCENT]: 'Landing: coming down under the parachute',
+  [LANDING_PHASE.BOUNCE]: 'Landing: parachute released, bouncing on the airbags',
+  [LANDING_PHASE.DEFLATE]: 'Landing: at rest, pulling in the airbags',
+  [LANDING_PHASE.OPEN]: 'Landing: opening the petals',
+  [LANDING_PHASE.UNFOLD]: 'Landing: the rover unfolds on the deck',
+  [LANDING_PHASE.LANDED]: 'Landed: the rover is ready to drive off the lander',
+};
 
 const hud = createHud();
 
@@ -43,6 +54,7 @@ function runMission(world: World): void {
   // Every (re)connection is a new mission. Work scheduled by an older one is dropped.
   let mission = 0;
   let picturesTaken = 0;
+  let landing = false;
 
   function report(picture?: string): void {
     socket.emit('location', picture ? { ...world.location(), picture } : world.location());
@@ -82,6 +94,34 @@ function runMission(world: World): void {
     }
   }
 
+  // The program is asked for right away, and its first line waits here for the end of the landing.
+  const gate = createGate(execute);
+
+  function receive(instruction: RoverInstruction): void {
+    if (instruction.type === INSTRUCTION_TYPE.MOVE && landing) {
+      world.aimLander(instruction.waypoints);
+    }
+    gate.pass(instruction);
+  }
+
+  /** Someone who asked for less motion gets the end of the landing right away. */
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  function land(): void {
+    const current = mission;
+    landing = true;
+    gate.close();
+    world.land({
+      skip: reducedMotion.matches,
+      onPhase: (phase) => hud.log(LANDING_LOG[phase]),
+      onLanded: () => {
+        if (current !== mission) return;
+        landing = false;
+        gate.open();
+      },
+    });
+  }
+
   socket.on('connect', () => {
     mission++;
     picturesTaken = 0;
@@ -91,6 +131,7 @@ function runMission(world: World): void {
     hud.clear();
     markers.clear();
     hud.setLink(LINK_STATE.ONLINE);
+    land();
 
     socket.emit('identify', ROVER_NICKNAME, (nickname) => {
       hud.log(`Mission Control accepted the nickname ${nickname}`);
@@ -103,7 +144,7 @@ function runMission(world: World): void {
     hud.log('Link to Mission Control lost');
   });
 
-  socket.on('instruction', execute);
+  socket.on('instruction', receive);
 
   const pauseButton = byId<HTMLButtonElement>('toggle-pause');
   pauseButton.addEventListener('click', () => {

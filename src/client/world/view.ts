@@ -33,9 +33,10 @@ export interface View {
    * isometric angle, so it drops the rotation, pan and zoom the user had.
    */
   resize(width: number, height: number): void;
-  /** Zooms in on the rover and stays with it, or goes back to the whole map. */
+  /** Zooms in on the subject and stays with it, or goes back to the whole map. */
   setFollowing(following: boolean): void;
-  update(rover: Vector3, deltaSeconds: number): void;
+  /** `subject` is what Follow keeps in the middle: the lander coming down, then the rover. */
+  update(subject: Vector3, deltaSeconds: number): void;
 }
 
 export function createView(canvas: HTMLCanvasElement, bounds: Box3): View {
@@ -62,10 +63,10 @@ export function createView(canvas: HTMLCanvasElement, bounds: Box3): View {
     controls.enabled = true;
   }
 
-  function advanceTransition(active: Transition, rover: Vector3, deltaSeconds: number): void {
+  function advanceTransition(active: Transition, subject: Vector3, deltaSeconds: number): void {
     active.elapsed += deltaSeconds;
     const progress = MathUtils.smootherstep(active.elapsed / TRANSITION_SECONDS, 0, 1);
-    const goal = following ? rover : overview.target;
+    const goal = following ? subject : overview.target;
     const goalZoom = following ? FOLLOW_ZOOM : overview.zoom;
     const goalDirection = following ? active.direction : ISOMETRIC_DIRECTION;
 
@@ -107,12 +108,12 @@ export function createView(canvas: HTMLCanvasElement, bounds: Box3): View {
       };
     },
 
-    update(rover, deltaSeconds) {
+    update(subject, deltaSeconds) {
       if (transition) {
-        advanceTransition(transition, rover, deltaSeconds);
+        advanceTransition(transition, subject, deltaSeconds);
       } else if (following) {
-        camera.position.add(rover).sub(controls.target);
-        controls.target.copy(rover);
+        camera.position.add(subject).sub(controls.target);
+        controls.target.copy(subject);
       }
       controls.update(deltaSeconds);
     },

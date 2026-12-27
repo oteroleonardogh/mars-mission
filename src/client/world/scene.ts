@@ -19,6 +19,15 @@ import {
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 
 import type { MapPoint } from '../../shared/protocol.ts';
+import { deckOffset } from './egress.ts';
+import { createLander } from './lander.ts';
+import {
+  LANDING_PHASE,
+  LANDING_SECONDS,
+  landingAt,
+  type LandingPhase,
+  type LandingState,
+} from './landing.ts';
 import { MISSION_START, toMap, toWorld } from './map.ts';
 import { moveDurationMs, SPEED_FACTORS, type SpeedFactor } from './pace.ts';
 import type { HeightAt } from './relief.ts';
@@ -45,11 +54,24 @@ export interface ScreenPoint {
   inside: boolean;
 }
 
+export interface LandingOptions {
+  /** Goes straight to the end: the lander open and the rover on its deck. */
+  skip: boolean;
+  /** Called when each phase starts, in order. A skipped landing only has the last one. */
+  onPhase: (phase: LandingPhase) => void;
+  /** Runs once, when the rover is ready to drive, unless the world is reset first. */
+  onLanded: () => void;
+}
+
 export interface World {
   /** Where the map is drawn. It listens for the drag and the wheel that move the view. */
   readonly canvas: HTMLCanvasElement;
-  /** Puts the rover back on the landing site and forgets every leg. */
+  /** Goes back to the moment before the landing and forgets every leg. */
   reset(): void;
+  /** Brings the rover down on the landing site and opens the lander around it. */
+  land(options: LandingOptions): void;
+  /** Turns the lander, while it is still coming down, so the rover can drive straight off it. */
+  aimLander(waypoints: MapPoint[]): void;
   /**
    * Drives a route in `etaMs` at 1x speed, or longer when that would break the speed limit.
    * `onArrival` runs once, unless the world is reset first. Returns the length in map units.
@@ -60,7 +82,10 @@ export interface World {
   setPaused(paused: boolean): void;
   /** Changes how fast the mission runs, also in the middle of a move. */
   setSpeed(factor: SpeedFactor): void;
-  /** Zooms in on the rover and keeps it in the middle, or goes back to the whole map. */
+  /**
+   * Zooms in on the rover, or on the lander while it brings the rover down, and keeps it in the
+   * middle. Or goes back to the whole map.
+   */
   setFollowing(following: boolean): void;
   /** Where the rover is, in map space. */
   location(): MapPoint;
@@ -70,6 +95,12 @@ export interface World {
   onTelemetry: ((telemetry: Telemetry) => void) | null;
   /** Called after every frame is drawn, to move what is laid over the map along with it. */
   onFrame: (() => void) | null;
+}
+
+interface ActiveLanding extends LandingOptions {
+  /** Seconds at 1x speed. */
+  elapsed: number;
+  phase: LandingPhase | null;
 }
 
 interface ActiveLeg {
@@ -95,6 +126,8 @@ const LANDING_RING = { inner: 6.5, outer: 9.5, lift: 0.4 } as const;
 /** Half the distance used to measure the slope under the rover. */
 const SLOPE_STEP = 0.8;
 const STAR_FIELD = { count: 900, width: 3000, height: 2000, distance: 4500 } as const;
+/** The petals hide the inside until they are open this much. */
+const ROVER_IN_SIGHT = 0.2;
 /** A frame never advances the mission by more than this, even after the tab was in the background. */
 const MAX_FRAME_SECONDS = 0.1;
 
@@ -158,7 +191,11 @@ export async function createWorld(container: HTMLElement): Promise<World> {
   const start = toWorld(MISSION_START);
   start.setY(heightAt(start.x, start.z));
   scene.add(createLandingSite(start, heightAt));
-  const tether = createTether(start, heightAt);
+
+  /** What the rover drives on: the ground, with the open lander on top of it. */
+  const surfaceAt: HeightAt = (x, z) =>
+    heightAt(x, z) + deckOffset(Math.hypot(x - start.x, z - start.z));
+  const tether = createTether(start, surfaceAt);
   scene.add(tether.object);
 
   const legMaterials: LegMaterials = {
@@ -167,15 +204,24 @@ export async function createWorld(container: HTMLElement): Promise<World> {
   };
 
   const up = new Vector3();
-  /** The direction square to the ground, which the rover leans with. */
-  function upAt({ x, z }: Vector3): Vector3 {
-    const eastward = heightAt(x + SLOPE_STEP, z) - heightAt(x - SLOPE_STEP, z);
-    const southward = heightAt(x, z + SLOPE_STEP) - heightAt(x, z - SLOPE_STEP);
+  /** Where the ground is clear, the lander next to it must not make the rover lean. */
+  function isOnLander(x: number, z: number): boolean {
+    return surfaceAt(x, z) > heightAt(x, z);
+  }
+
+  /** The direction square to a surface, which the rover leans with. */
+  function upAt({ x, z }: Vector3, surface = isOnLander(x, z) ? surfaceAt : heightAt): Vector3 {
+    const eastward = surface(x + SLOPE_STEP, z) - surface(x - SLOPE_STEP, z);
+    const southward = surface(x, z + SLOPE_STEP) - surface(x, z - SLOPE_STEP);
     return up.set(-eastward, 2 * SLOPE_STEP, -southward).normalize();
   }
 
+  const lander = createLander(start, upAt(start, heightAt).clone(), heightAt);
+  scene.add(lander.object);
+  /** Where every mission starts driving: in the middle of the open lander. */
+  const deck = start.clone().setY(surfaceAt(start.x, start.z));
+
   const rover = createRover();
-  rover.place(start, 0, upAt(start));
   scene.add(rover.object);
 
   const view = createView(renderer.domElement, terrain.bounds);
@@ -185,6 +231,8 @@ export async function createWorld(container: HTMLElement): Promise<World> {
 
   const legs: Leg[] = [];
   let active: ActiveLeg | null = null;
+  let landing: ActiveLanding | null = null;
+  let firstHeading = 0;
   let paused = false;
   let speed: SpeedFactor = SPEED_FACTORS[0];
 
@@ -201,7 +249,41 @@ export async function createWorld(container: HTMLElement): Promise<World> {
   new ResizeObserver(resize).observe(container);
   resize();
 
-  const position = start.clone();
+  const position = deck.clone();
+
+  function layRings(under: Vector3, deltaSeconds: number): void {
+    const { x, y, z } = under;
+    rover.layRings(upAt(under, heightAt), y - heightAt(x, z), deltaSeconds);
+  }
+
+  function showLanding(state: LandingState, deltaSeconds: number): void {
+    lander.show(state, deltaSeconds);
+    // Inside the closed lander the rover, and the rings around it, would stick out of the petals.
+    const inSight = state.petals > ROVER_IN_SIGHT;
+    if (!inSight) {
+      rover.place(deck, firstHeading, upAt(deck));
+      layRings(deck, Infinity);
+    }
+    rover.object.visible = inSight;
+    rover.setUnfolded(state.unfolded);
+  }
+  showLanding(landingAt(0), 0);
+
+  function advanceLanding(deltaSeconds: number): void {
+    if (!landing || paused) return;
+
+    const missionSeconds = deltaSeconds * speed;
+    landing.elapsed += missionSeconds;
+    const state = landingAt(landing.elapsed);
+    showLanding(state, missionSeconds);
+
+    const { phase, onPhase, onLanded } = landing;
+    landing.phase = state.phase;
+    // Before the callbacks, so what they start is not mistaken for a part of this landing.
+    if (state.phase === LANDING_PHASE.LANDED) landing = null;
+    if (state.phase !== phase) onPhase(state.phase);
+    if (state.phase === LANDING_PHASE.LANDED) onLanded();
+  }
 
   function advanceLeg(deltaSeconds: number): void {
     if (!active || paused) return;
@@ -210,6 +292,7 @@ export async function createWorld(container: HTMLElement): Promise<World> {
     const progress = legProgress(active);
     const heading = active.leg.sample(progress, position);
     rover.driveTo(position, heading, upAt(position), deltaSeconds);
+    layRings(position, deltaSeconds);
     active.leg.showProgress(progress);
 
     if (progress >= 1) {
@@ -244,9 +327,10 @@ export async function createWorld(container: HTMLElement): Promise<World> {
     const deltaSeconds = Math.min((now - lastFrame) / 1000, MAX_FRAME_SECONDS);
     lastFrame = now;
 
+    advanceLanding(deltaSeconds);
     advanceLeg(deltaSeconds);
     tether.stretchTo(rover.object.position);
-    view.update(rover.object.position, deltaSeconds);
+    view.update(rover.object.visible ? rover.object.position : lander.deck, deltaSeconds);
     rover.animate(deltaSeconds, camera.zoom);
     stars.scale.setScalar(1 / camera.zoom);
     updateSun();
@@ -273,12 +357,27 @@ export async function createWorld(container: HTMLElement): Promise<World> {
       for (const leg of legs) leg.dispose();
       legs.length = 0;
       active = null;
-      position.copy(start);
-      rover.place(start, 0, upAt(start));
+      landing = null;
+      firstHeading = 0;
+      position.copy(deck);
+      showLanding(landingAt(0), 0);
+    },
+
+    land(options) {
+      landing = { ...options, elapsed: options.skip ? LANDING_SECONDS : 0, phase: null };
+      // Shown right away, so a skipped landing never flashes its beginning.
+      showLanding(landingAt(landing.elapsed), 0);
+    },
+
+    aimLander(waypoints) {
+      const leg = createLeg(waypoints, legMaterials, surfaceAt);
+      firstHeading = leg.sample(0, new Vector3()) ?? firstHeading;
+      leg.dispose();
+      lander.aim(firstHeading);
     },
 
     drive(waypoints, etaMs, onArrival) {
-      const leg = createLeg(waypoints, legMaterials, heightAt);
+      const leg = createLeg(waypoints, legMaterials, surfaceAt);
       legs.push(leg);
       scene.add(leg.object);
       const durationMs = moveDurationMs(leg.length, etaMs, speed);

@@ -37,10 +37,13 @@ const TUBE_RADIUS = 0.022;
 const MAST = { x: 0.2, z: 0.46, radius: 0.03 } as const;
 const CAMERA_BAR = { width: 0.34, height: 0.09 } as const;
 
-/** At true scale the rover would be a seventh of a map pixel long, so it is drawn this much bigger. */
-const ROVER_EXAGGERATION = 10;
+/**
+ * At true scale the rover would be a seventh of a map pixel long, so it is drawn this much bigger.
+ * The lander uses the same scale, so the two keep their true proportion.
+ */
+export const ROVER_EXAGGERATION = 10;
 /** From meters of the model to map units. */
-const SCALE = ROVER_EXAGGERATION / METERS_PER_UNIT;
+export const SCALE = ROVER_EXAGGERATION / METERS_PER_UNIT;
 
 /** The rover as drawn, in map units. */
 export const ROVER_SIZE = { length: LENGTH * SCALE, width: PANEL_SPAN * SCALE } as const;
@@ -65,6 +68,10 @@ const LOCATOR_LIFT = 0.25;
 const PULSE_GROWTH = 1.3;
 /** How quickly the rover leans with the slope. Higher is snappier. */
 const LEAN_RATE = 8;
+/** Folded for the flight, the side panels stand up on their hinges and the mast lies on the deck. */
+const FOLDED_PANEL_ANGLE = Math.PI / 2;
+const FOLDED_MAST_ANGLE = -Math.PI / 2;
+const WING_HINGE = 0.52;
 
 export interface Rover {
   readonly object: Group;
@@ -72,6 +79,13 @@ export interface Rover {
   place(position: Vector3, heading: number, up: Vector3): void;
   /** Drives the rover to `position`, turning smoothly towards `heading` when there is one. */
   driveTo(position: Vector3, heading: number | null, up: Vector3, deltaSeconds: number): void;
+  /**
+   * Lays the locator rings on the ground, `drop` below the wheels: on the lander the rover stands
+   * higher than the ground and leans with the ramp, and the rings do neither.
+   */
+  layRings(up: Vector3, drop: number, deltaSeconds: number): void;
+  /** Folds the side panels and the mast as they travelled (0), or puts them out to drive (1). */
+  setUnfolded(share: number): void;
   /** Fires the camera flash on the mast. */
   flash(): void;
   /** Advances the flash and the locator. Call once per frame with the pixels per map unit. */
@@ -88,8 +102,9 @@ export function createRover(): Rover {
   const object = new Group();
   const chassis = new Group();
   const model = new Group();
+  const rings = new Group();
   model.scale.setScalar(SCALE);
-  object.add(chassis.add(model));
+  object.add(chassis.add(model), rings);
 
   const foil = new MeshStandardMaterial({ color: 0xc9a227, metalness: 0.5, roughness: 0.45 });
   const shell = new MeshStandardMaterial({ color: 0xe4ded2, metalness: 0.1, roughness: 0.6 });
@@ -117,28 +132,41 @@ export function createRover(): Rover {
   }
 
   /** A straight tube between two points of the model. */
-  function tube(from: Vector3, to: Vector3, radius = TUBE_RADIUS, material: Material = shell): void {
+  function tube(from: Vector3, to: Vector3, radius = TUBE_RADIUS, parent: Group = model): void {
     const geometry = new CylinderGeometry(radius, radius, from.distanceTo(to), 8);
     const middle = new Vector3().lerpVectors(from, to, 0.5);
-    const mesh = part(geometry, material, middle.x, middle.y, middle.z);
+    const mesh = part(geometry, shell, middle.x, middle.y, middle.z, parent);
     mesh.quaternion.setFromUnitVectors(VERTICAL, to.clone().sub(from).normalize());
   }
 
+  /** A joint of the model: what is added to it turns around this point. */
+  function joint(x: number, y: number, z: number): Group {
+    const group = new Group();
+    group.position.set(x, y, z);
+    model.add(group);
+    return group;
+  }
+
+  const deck = joint(0, DECK_HEIGHT, 0);
+
   /** A flat solar panel at deck height, from its outline seen from above as [x, z] corners. */
-  function panel(corners: [x: number, z: number][]): void {
+  function panel(corners: [x: number, z: number][], parent: Group = deck): void {
     const outline = new Shape(corners.map(([x, z]) => new Vector2(x, z)));
     const geometry = new ExtrudeGeometry(outline, { depth: PANEL_THICKNESS, bevelEnabled: false });
     // The outline is drawn on x and y: lay it down so its y points ahead.
-    part(geometry.rotateX(Math.PI / 2), solarCell, 0, DECK_HEIGHT + PANEL_THICKNESS, 0);
+    part(geometry.rotateX(Math.PI / 2), solarCell, 0, PANEL_THICKNESS, 0, parent);
   }
 
   // The deck is one flat arrow of thin panels: the middle, two side wings and the rear wing.
   const wingTip = PANEL_SPAN / 2;
   const tail = -LENGTH / 2;
   panel([[-0.3, 0.62], [0.3, 0.62], [0.5, 0.3], [0.5, -0.4], [-0.5, -0.4], [-0.5, 0.3]]);
-  for (const side of [-1, 1]) {
-    panel([[side * 0.52, 0.28], [side * wingTip, 0.02], [side * wingTip, -0.4], [side * 0.52, -0.4]]);
-  }
+  const wings = [-1, 1].map((side) => {
+    const hinge = joint(side * WING_HINGE, DECK_HEIGHT, 0);
+    const reach = side * (wingTip - WING_HINGE);
+    panel([[0, 0.28], [reach, 0.02], [reach, -0.4], [0, -0.4]], hinge);
+    return { hinge, side };
+  });
   panel([[-0.5, -0.42], [0.5, -0.42], [0.26, tail], [-0.26, tail]]);
   const bodyHeight = DECK_HEIGHT - BODY.height / 2;
   part(new BoxGeometry(BODY.width, BODY.height, BODY.length), foil, 0, bodyHeight, 0);
@@ -169,12 +197,14 @@ export function createRover(): Rover {
 
   // Camera mast: a thin pole with a short bar on top, and two lenses looking ahead.
   const eyeLevel = MAST_TOP - CAMERA_BAR.height / 2;
-  tube(new Vector3(MAST.x, DECK_HEIGHT, MAST.z), new Vector3(MAST.x, eyeLevel, MAST.z), MAST.radius);
+  const mast = joint(MAST.x, DECK_HEIGHT, MAST.z);
+  const barHeight = eyeLevel - DECK_HEIGHT;
+  tube(new Vector3(), new Vector3(0, barHeight, 0), MAST.radius, mast);
   const bar = new BoxGeometry(CAMERA_BAR.width, CAMERA_BAR.height, CAMERA_BAR.height);
-  part(bar, shell, MAST.x, eyeLevel, MAST.z);
+  part(bar, shell, 0, barHeight, 0, mast);
   for (const eye of [-0.12, 0.12]) {
     const lens = new CylinderGeometry(0.03, 0.03, 0.04, 12);
-    part(lens, glass, MAST.x + eye, eyeLevel, MAST.z + 0.06).rotation.x = Math.PI / 2;
+    part(lens, glass, eye, barHeight, 0.06, mast).rotation.x = Math.PI / 2;
   }
 
   // High-gain antenna disc on its post, and the low-gain stick.
@@ -198,8 +228,7 @@ export function createRover(): Rover {
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.y = LOCATOR_LIFT;
     mesh.renderOrder = 1;
-    // It leans with the rover, so on a slope it lies on the ground instead of cutting into it.
-    chassis.add(mesh);
+    rings.add(mesh);
     return mesh;
   }
   const locator = ring(0.82);
@@ -230,6 +259,19 @@ export function createRover(): Rover {
       if (newHeading === null) return;
       heading += shortestTurn(heading, newHeading) * (1 - Math.exp(-TURN_RATE * deltaSeconds));
       model.rotation.y = heading;
+    },
+
+    layRings(up, drop, deltaSeconds) {
+      rings.position.y = -drop;
+      // They lean with the ground, so on a slope they lie on it instead of cutting into it.
+      lean.setFromUnitVectors(VERTICAL, up);
+      rings.quaternion.slerp(lean, 1 - Math.exp(-LEAN_RATE * deltaSeconds));
+    },
+
+    setUnfolded(share) {
+      const folded = 1 - share;
+      for (const { hinge, side } of wings) hinge.rotation.z = side * folded * FOLDED_PANEL_ANGLE;
+      mast.rotation.x = folded * FOLDED_MAST_ANGLE;
     },
 
     flash() {
