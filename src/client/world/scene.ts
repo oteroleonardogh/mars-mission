@@ -36,6 +36,7 @@ import { createLeg, type Leg, type LegMaterials } from './route.ts';
 import { createTerrain } from './terrain.ts';
 import { createTether } from './tether.ts';
 import { createView } from './view.ts';
+import type { ZoomDirection } from './zoom.ts';
 
 /** What the rover knows about its own drive. Distances are in map units. */
 export interface Telemetry {
@@ -87,6 +88,8 @@ export interface World {
    * middle. Or goes back to the whole map.
    */
   setFollowing(following: boolean): void;
+  /** Moves the view one step in or out, like the wheel. */
+  zoom(direction: ZoomDirection): void;
   /** Where the rover is, in map space. */
   location(): MapPoint;
   /** Where a point of the map, on the ground, is on screen in the latest frame. */
@@ -404,6 +407,10 @@ export async function createWorld(container: HTMLElement): Promise<World> {
 
     setFollowing(following) {
       view.setFollowing(following);
+    },
+
+    zoom(direction) {
+      view.zoom(direction);
     },
 
     location() {

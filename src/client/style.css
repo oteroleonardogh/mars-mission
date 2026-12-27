@@ -352,6 +352,13 @@ button[aria-pressed='true'] {
   color: var(--accent);
 }
 
+/* Zoom out and zoom in: one sign each, in a button as wide as it is tall. */
+.step {
+  min-width: 2.6em;
+  padding-inline: 0;
+  font-weight: 600;
+}
+
 /* A smaller window gets slimmer panels, so the 3D view keeps most of the space. */
 @media (width < 1100px) {
   :root {

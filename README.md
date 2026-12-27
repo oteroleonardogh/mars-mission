@@ -42,20 +42,21 @@ Then open <http://localhost:8080>. The rover lands inside its airbags, drives of
 | Telemetry panel | Position, progress along the path, distance from the landing site |
 | Rover camera | The pictures the rover took |
 
-With **Follow rover** on, the landing site looks like this once the rover has driven off:
+Zoomed in, the landing site looks like this once the rover has driven off:
 
 ![The rover driving away from its open lander: a base petal, three side petals and the fabric between them, inside the red ring of the landing site](doc/lander.jpg)
 
-The view starts at the isometric angle with the whole map in frame. Drag to rotate, scroll to zoom, right-drag to move the map (not while following the rover).
+The view opens on the whole map at the isometric angle and flies to the landing site as the mission starts. Drag to rotate, scroll to zoom, right-drag to move the map (not while following the rover).
 
 The controls are at the bottom:
 
 | Control | What it does |
 |---------|--------------|
 | **Pause** | Stops the rover, or the landing, where it is |
-| **Follow rover** | Zooms in and keeps the rover centered, or the lander while it comes down. It starts off, so you see the whole map |
+| **Follow rover** | Keeps the rover centered, or the lander while it comes down. It starts on, so you see the landing. Turn it off to see the whole map |
+| **−** and **+** | Zoom out and in one step, like the wheel. Follow remembers the distance you leave it at |
 | **Speed** | Cycles 1x, 2x, 4x and 0.5x, for the landing and the driving |
-| **Restart mission** | Lands again and runs the program from the start, back in the overview |
+| **Restart mission** | Lands again and runs the program from the start, following the rover |
 
 If your system asks for reduced motion, the landing is skipped: the mission starts with the lander open and the rover on its deck.
 

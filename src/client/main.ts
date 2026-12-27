@@ -15,6 +15,7 @@ import { createMarkers } from './markers.ts';
 import { LANDING_PHASE, type LandingPhase } from './world/landing.ts';
 import { nextSpeed, SPEED_FACTORS, type SpeedFactor } from './world/pace.ts';
 import { createWorld, type World } from './world/scene.ts';
+import { ZOOM_DIRECTION } from './world/zoom.ts';
 
 /** The rover has no real camera: these stand in for what it would send back. */
 const PICTURES = ['/img/life_on_mars.jpg', '/img/mars3.jpg', '/img/080309_mars_3.jpg'] as const;
@@ -126,8 +127,8 @@ function runMission(world: World): void {
     mission++;
     picturesTaken = 0;
     world.reset();
-    // A new mission starts from the view of the whole map.
-    setFollowing(false);
+    // A new mission starts next to the landing site, where the landing can be seen.
+    setFollowing(true);
     hud.clear();
     markers.clear();
     hud.setLink(LINK_STATE.ONLINE);
@@ -161,6 +162,13 @@ function runMission(world: World): void {
   }
   followButton.addEventListener('click', () => {
     setFollowing(followButton.getAttribute('aria-pressed') !== 'true');
+  });
+
+  byId<HTMLButtonElement>('zoom-out').addEventListener('click', () => {
+    world.zoom(ZOOM_DIRECTION.OUT);
+  });
+  byId<HTMLButtonElement>('zoom-in').addEventListener('click', () => {
+    world.zoom(ZOOM_DIRECTION.IN);
   });
 
   let speed: SpeedFactor = SPEED_FACTORS[0];
