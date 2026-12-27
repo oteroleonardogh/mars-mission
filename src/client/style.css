@@ -58,6 +58,100 @@ figure {
   text-align: center;
 }
 
+/* Camera markers, over the map. Isolated, so the one in front is still behind the panels. */
+#markers {
+  isolation: isolate;
+}
+
+/*
+ * Each marker is placed on every frame by moving its origin to the exact spot, so the tip of the
+ * pin has to stay at that origin.
+ */
+.marker {
+  position: fixed;
+  top: -33px;
+  left: -13px;
+  width: 26px;
+  height: 33px;
+  padding: 0;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  backdrop-filter: none;
+}
+
+.marker[hidden],
+.marker-count[hidden] {
+  display: none;
+}
+
+/* Markers can overlap in the overview: the one in use comes to the front. */
+.marker[aria-pressed='true'] {
+  z-index: 1;
+}
+
+.marker:hover,
+.marker:focus-visible {
+  z-index: 2;
+}
+
+.marker svg {
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 55%));
+  transform-origin: 50% 100%;
+  transition: scale 120ms ease-out;
+}
+
+.marker-pin {
+  fill: var(--space);
+  stroke: var(--text);
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.marker-glyph {
+  fill: #fff;
+}
+
+.marker:hover svg {
+  scale: 1.15;
+}
+
+.marker:hover .marker-pin {
+  stroke: var(--accent);
+}
+
+.marker[aria-pressed='true'] .marker-pin {
+  fill: var(--accent);
+  stroke: #fff;
+  stroke-width: 2;
+}
+
+.marker[aria-pressed='true'] .marker-glyph {
+  fill: var(--space);
+}
+
+/* The accent color is too close to the ground, so the focus ring is white on a dark band. */
+.marker:focus-visible {
+  outline: 2px solid #fff;
+  box-shadow: 0 0 0 2px var(--space);
+}
+
+.marker-count {
+  position: absolute;
+  top: -5px;
+  right: -7px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--space);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+}
+
 /* The panels float over the 3D view; the gaps between them let the pointer through. */
 .column {
   position: fixed;
@@ -172,9 +266,17 @@ h2 {
   font-variant-numeric: tabular-nums;
 }
 
+/* The pictures scroll inside their panel when they do not all fit in the window. */
+.gallery-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .pictures {
   display: grid;
   gap: 10px;
+  overflow-y: auto;
 }
 
 .pictures figure {
@@ -193,6 +295,17 @@ h2 {
   margin-top: 4px;
   color: var(--muted);
   font-size: 0.8rem;
+}
+
+/* Drawn inside the picture, because the scrolling panel cuts off what sticks out. */
+.pictures [aria-current] img {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.pictures [aria-current] figcaption {
+  color: var(--accent);
+  font-weight: 600;
 }
 
 @keyframes develop {

@@ -10,6 +10,7 @@ import {
   type ServerToRoverEvents,
 } from '../shared/protocol.ts';
 import { byId, createHud, LINK_STATE, meters } from './hud.ts';
+import { createMarkers } from './markers.ts';
 import { nextSpeed, SPEED_FACTORS, type SpeedFactor } from './world/pace.ts';
 import { createWorld, type World } from './world/scene.ts';
 
@@ -34,6 +35,7 @@ if (world) runMission(world);
 
 function runMission(world: World): void {
   world.onTelemetry = hud.showTelemetry;
+  const markers = createMarkers(byId('markers'), world, hud.selectPictures);
 
   // Same origin as the page, so there is no URL to configure.
   const socket: Socket<ServerToRoverEvents, RoverToServerEvents> = io();
@@ -55,7 +57,7 @@ function runMission(world: World): void {
     hud.log(`#${line} Taking a picture`);
     setTimeout(() => {
       if (current !== mission) return;
-      hud.addPicture(picture);
+      markers.add(world.location(), hud.addPicture(picture));
       report(picture);
     }, PICTURE_EXPOSURE_MS);
   }
@@ -87,6 +89,7 @@ function runMission(world: World): void {
     // A new mission starts from the view of the whole map.
     setFollowing(false);
     hud.clear();
+    markers.clear();
     hud.setLink(LINK_STATE.ONLINE);
 
     socket.emit('identify', ROVER_NICKNAME, (nickname) => {

@@ -22,8 +22,10 @@ export interface Hud {
   /** Adds a line to the mission log, newest first. */
   log(message: string): void;
   showTelemetry(telemetry: Telemetry): void;
-  /** Adds a picture taken by the rover to the gallery. */
-  addPicture(url: string): void;
+  /** Adds a picture taken by the rover to the gallery. Returns its number, starting at 1. */
+  addPicture(url: string): number;
+  /** Selects exactly these pictures in the gallery and brings the first one into view. */
+  selectPictures(numbers: readonly number[]): void;
   /** Empties the log and the gallery, for a new mission. */
   clear(): void;
   /** Replaces the whole display with a message, when the 3D view cannot start. */
@@ -101,6 +103,17 @@ export function createHud(): Hud {
       figure.append(image, caption);
       pictures.append(figure);
       noPictures.hidden = true;
+      return number;
+    },
+
+    selectPictures(numbers) {
+      Array.from(pictures.children).forEach((figure, index) => {
+        if (numbers.includes(index + 1)) figure.setAttribute('aria-current', 'true');
+        else figure.removeAttribute('aria-current');
+      });
+      pictures
+        .querySelector('[aria-current]')
+        ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     },
 
     clear() {

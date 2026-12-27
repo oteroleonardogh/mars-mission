@@ -8,6 +8,7 @@
   </head>
   <body>
     <main id="viewport" aria-label="3D view of the rover driving across the traverse map"></main>
+    <div id="markers" role="group" aria-label="Places where the rover took pictures"></div>
 
     <div class="column column-left">
       <header class="panel">
@@ -41,7 +42,7 @@
     </div>
 
     <aside class="column column-right">
-      <section class="panel" aria-labelledby="gallery-title">
+      <section class="panel gallery-panel" aria-labelledby="gallery-title">
         <h2 id="gallery-title">Rover camera</h2>
         <p id="no-pictures" class="hint">No pictures yet.</p>
         <div id="pictures" class="pictures"></div>

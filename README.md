@@ -36,6 +36,7 @@ Then open <http://localhost:8080>. The rover lands, gets its program and starts 
 | Highlighted line | The part already driven |
 | Green line | Straight line from the landing site to the rover |
 | White ring | Where the rover is. Seen from far away it keeps its size on screen, so you can always find the rover |
+| Camera marker | A point where the rover took pictures, with their number when there is more than one. Clicking it selects the pictures taken there in the Rover camera panel |
 | Telemetry panel | Position, progress along the path, distance from the landing site |
 | Rover camera | The pictures the rover took |
 

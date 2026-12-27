@@ -37,7 +37,17 @@ export interface Telemetry {
   distanceFromStart: number;
 }
 
+/** A place in the window, in pixels from its top left corner. */
+export interface ScreenPoint {
+  x: number;
+  y: number;
+  /** False when the point is outside the window. */
+  inside: boolean;
+}
+
 export interface World {
+  /** Where the map is drawn. It listens for the drag and the wheel that move the view. */
+  readonly canvas: HTMLCanvasElement;
   /** Puts the rover back on the landing site and forgets every leg. */
   reset(): void;
   /**
@@ -54,8 +64,12 @@ export interface World {
   setFollowing(following: boolean): void;
   /** Where the rover is, in map space. */
   location(): MapPoint;
+  /** Where a point of the map, on the ground, is on screen in the latest frame. */
+  project(point: MapPoint): ScreenPoint;
   /** Called on every frame with fresh numbers. */
   onTelemetry: ((telemetry: Telemetry) => void) | null;
+  /** Called after every frame is drawn, to move what is laid over the map along with it. */
+  onFrame: (() => void) | null;
 }
 
 interface ActiveLeg {
@@ -245,10 +259,15 @@ export async function createWorld(container: HTMLElement): Promise<World> {
       legTravelled: active ? active.leg.length * legProgress(active) : 0,
       distanceFromStart: distanceFromStart(),
     });
+    world.onFrame?.();
   });
 
+  const projected = new Vector3();
+
   const world: World = {
+    canvas: renderer.domElement,
     onTelemetry: null,
+    onFrame: null,
 
     reset() {
       for (const leg of legs) leg.dispose();
@@ -290,6 +309,17 @@ export async function createWorld(container: HTMLElement): Promise<World> {
 
     location() {
       return toMap(rover.object.position);
+    },
+
+    project(point) {
+      toWorld(point, 0, projected);
+      projected.setY(heightAt(projected.x, projected.z)).project(camera);
+      // From -1..1 with y up to pixels with y down. The camera is as wide as the window, in pixels.
+      return {
+        x: (projected.x + 1) * camera.right,
+        y: (1 - projected.y) * camera.top,
+        inside: Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1,
+      };
     },
   };
 
