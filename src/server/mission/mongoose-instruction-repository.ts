@@ -1,7 +1,12 @@
 import mongoose, { Schema } from 'mongoose';
 
-import { INSTRUCTION_TYPE } from '../../shared/protocol.ts';
-import { toProgram, type InstructionRepository, type StoredInstruction } from './instruction.ts';
+import { INSTRUCTION_TYPE } from '../../shared/instruction-language.ts';
+import {
+  toProgram,
+  toStoredInstruction,
+  type InstructionRepository,
+  type StoredInstruction,
+} from './instruction.ts';
 
 function isPositive(value: number): boolean {
   return value > 0;
@@ -29,22 +34,28 @@ const InstructionModel = mongoose.model<StoredInstruction>('Instructions', instr
 /** Only the mission fields leave the database: no _id, no version key. */
 const MISSION_FIELDS = { _id: 0, program: 1, line: 1, type: 1, path: 1, ETA: 1 } as const;
 
+/**
+ * Reads programs from MongoDB. Mongoose checks the documents it writes, not the ones it reads,
+ * so every line is validated on its way out.
+ */
 export function createMongooseInstructionRepository(): InstructionRepository {
   return {
-    findNext(program, afterLine) {
-      return InstructionModel.findOne({ program, line: { $gt: afterLine } })
+    async findNext(program, afterLine) {
+      const document = await InstructionModel.findOne({ program, line: { $gt: afterLine } })
         .select(MISSION_FIELDS)
         .sort({ line: 1 })
-        .lean<StoredInstruction>()
+        .lean<unknown>()
         .exec();
+      return document === null ? null : toStoredInstruction(document);
     },
 
-    list(program) {
-      return InstructionModel.find({ program })
+    async list(program) {
+      const documents = await InstructionModel.find({ program })
         .select(MISSION_FIELDS)
         .sort({ line: 1 })
-        .lean<StoredInstruction[]>()
+        .lean<unknown[]>()
         .exec();
+      return documents.map(toStoredInstruction);
     },
   };
 }

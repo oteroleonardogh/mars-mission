@@ -34,7 +34,7 @@ import { createRover } from './rover.ts';
 import { createLeg, type Leg, type LegMaterials } from './route.ts';
 import { createTerrain } from './terrain.ts';
 import { createTether } from './tether.ts';
-import { createView } from './view.ts';
+import { createView, type View } from './view.ts';
 import type { ZoomDirection } from './zoom.ts';
 
 /** What the rover knows about its own drive. Distances are in map units. */
@@ -127,6 +127,8 @@ const SHADOW_REACH = { min: 30, max: 620 } as const;
 const LANDING_RING = { inner: 6.5, outer: 9.5, lift: 0.4, color: 0xff1f2e, opacity: 0.5 } as const;
 /** Half the distance used to measure the slope under the rover. */
 const SLOPE_STEP = 0.8;
+/** Sharper than this, a screen costs a lot to draw and nobody sees the difference. */
+const MAX_PIXEL_RATIO = 2;
 const STAR_FIELD = { count: 900, width: 3000, height: 2000, distance: 4500 } as const;
 /** The petals hide the inside until they are open this much. */
 const ROVER_IN_SIGHT = 0.2;
@@ -173,12 +175,40 @@ function createLandingSite(center: Vector3, heightAt: HeightAt): Mesh {
   return site;
 }
 
-/** Loads the map and builds the scene. Rejects when WebGL or the map image is not available. */
-export async function createWorld(container: HTMLElement): Promise<World> {
+function createRenderer(): WebGLRenderer {
   const renderer = new WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
+  return renderer;
+}
+
+function createSun(): DirectionalLight {
+  const sun = new DirectionalLight(0xfff1dc, 3.4);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.near = 1;
+  sun.shadow.camera.far = SUN_DISTANCE * 2;
+  return sun;
+}
+
+/** The shadow area covers what is on screen, so shadows are as sharp as they can be. */
+function pointSunAt(sun: DirectionalLight, { camera, target }: View): void {
+  const visible = Math.hypot(camera.right, camera.top) / camera.zoom;
+  const reach = Math.min(Math.max(visible, SHADOW_REACH.min), SHADOW_REACH.max);
+  const frustum = sun.shadow.camera;
+  frustum.left = frustum.bottom = -reach;
+  frustum.right = frustum.top = reach;
+  frustum.updateProjectionMatrix();
+  // Slopes shade themselves in stripes unless the bias grows with the size of a shadow pixel.
+  sun.shadow.normalBias = (reach / sun.shadow.mapSize.x) * 3;
+  sun.target.position.copy(target);
+  sun.position.copy(target).addScaledVector(SUN_DIRECTION, SUN_DISTANCE);
+}
+
+/** Loads the map and builds the scene. Rejects when WebGL or the map image is not available. */
+export async function createWorld(container: HTMLElement): Promise<World> {
+  const renderer = createRenderer();
   const terrain = await createTerrain(renderer);
   const { heightAt } = terrain;
   container.append(renderer.domElement);
@@ -188,11 +218,7 @@ export async function createWorld(container: HTMLElement): Promise<World> {
   scene.add(terrain.object);
 
   scene.add(new HemisphereLight(0xffe2c4, 0x4a3024, 1.3));
-  const sun = new DirectionalLight(0xfff1dc, 3.4);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.near = 1;
-  sun.shadow.camera.far = SUN_DISTANCE * 2;
+  const sun = createSun();
   scene.add(sun, sun.target);
 
   const start = toWorld(MISSION_START);
@@ -309,23 +335,16 @@ export async function createWorld(container: HTMLElement): Promise<World> {
     }
   }
 
-  /** The distance on the map, whatever the hills in between. */
-  function distanceFromStart(): number {
-    return Math.hypot(rover.object.position.x - start.x, rover.object.position.z - start.z);
-  }
-
-  /** The shadow area covers what is on screen, so shadows are as sharp as they can be. */
-  function updateSun(): void {
-    const visible = Math.hypot(camera.right, camera.top) / camera.zoom;
-    const reach = Math.min(Math.max(visible, SHADOW_REACH.min), SHADOW_REACH.max);
-    const frustum = sun.shadow.camera;
-    frustum.left = frustum.bottom = -reach;
-    frustum.right = frustum.top = reach;
-    frustum.updateProjectionMatrix();
-    // Slopes shade themselves in stripes unless the bias grows with the size of a shadow pixel.
-    sun.shadow.normalBias = (reach / sun.shadow.mapSize.x) * 3;
-    sun.target.position.copy(view.target);
-    sun.position.copy(view.target).addScaledVector(SUN_DIRECTION, SUN_DISTANCE);
+  function readTelemetry(): Telemetry {
+    const { position: roverAt } = rover.object;
+    const here = toMap(roverAt);
+    return {
+      offset: { x: here.x - MISSION_START.x, y: here.y - MISSION_START.y },
+      legLength: active?.leg.length ?? 0,
+      legTravelled: active ? active.leg.length * legProgress(active) : 0,
+      // On the map, whatever the hills in between.
+      distanceFromStart: Math.hypot(roverAt.x - start.x, roverAt.z - start.z),
+    };
   }
 
   let lastFrame = performance.now();
@@ -340,16 +359,10 @@ export async function createWorld(container: HTMLElement): Promise<World> {
     view.update(rover.object.visible ? rover.object.position : lander.deck, deltaSeconds);
     rover.animate(deltaSeconds, camera.zoom);
     stars.scale.setScalar(1 / camera.zoom);
-    updateSun();
+    pointSunAt(sun, view);
     renderer.render(scene, camera);
 
-    const here = toMap(rover.object.position);
-    world.onTelemetry?.({
-      offset: { x: here.x - MISSION_START.x, y: here.y - MISSION_START.y },
-      legLength: active?.leg.length ?? 0,
-      legTravelled: active ? active.leg.length * legProgress(active) : 0,
-      distanceFromStart: distanceFromStart(),
-    });
+    world.onTelemetry?.(readTelemetry());
     world.onFrame?.();
   });
 

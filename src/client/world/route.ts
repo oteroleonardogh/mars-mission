@@ -81,7 +81,6 @@ export function createLeg(
     return new LineGeometry().setPositions(positions);
   }
 
-
   // The pieces of the travelled line are revealed one by one.
   const trail: Vector3[] = [];
   const trailEnds: number[] = [];

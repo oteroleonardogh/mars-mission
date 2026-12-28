@@ -1,50 +1,48 @@
-import { INSTRUCTION_TYPE, type InstructionType } from '../../shared/protocol.ts';
+/** Where Mission Control gets its programs from. The language they are written in is shared. */
+import {
+  isProgramStep,
+  isStoredInstruction,
+  type StoredInstruction,
+} from '../../shared/instruction-language.ts';
 
-/**
- * One line of a mission program, as it is stored.
- * The field names match the documents the original app wrote to MongoDB, so a
- * database seeded years ago is still readable.
- */
-export interface StoredInstruction {
-  program: number;
-  line: number;
-  type: InstructionType;
-  /** Path to drive, relative to the rover's current location. Only for `move`. */
-  path?: string;
-  /** Milliseconds allowed for the move. Only for `move`. */
-  ETA?: number;
-}
-
-/** What a program file contains: the instructions without their position. */
-export type ProgramStep = Omit<StoredInstruction, 'program' | 'line'>;
+export type { ProgramStep, StoredInstruction } from '../../shared/instruction-language.ts';
 
 /** Port the mission logic depends on. MongoDB is one implementation of it. */
 export interface InstructionRepository {
-  /** The instruction of `program` that follows `afterLine`, or null when the program is over. */
+  /**
+   * The instruction of `program` that follows `afterLine`, or null when the program is over.
+   * Rejects when that line is malformed.
+   */
   findNext(program: number, afterLine: number): Promise<StoredInstruction | null>;
-  /** Every instruction of `program`, in order. Empty when the program does not exist. */
+  /**
+   * Every instruction of `program`, in order. Empty when the program does not exist.
+   * Rejects when any line is malformed.
+   */
   list(program: number): Promise<StoredInstruction[]>;
-}
-
-const KNOWN_TYPES: readonly string[] = Object.values(INSTRUCTION_TYPE);
-
-function isProgramStep(value: unknown): value is ProgramStep {
-  if (typeof value !== 'object' || value === null) return false;
-  const step = value as Record<string, unknown>;
-  if (typeof step.type !== 'string' || !KNOWN_TYPES.includes(step.type)) return false;
-  if (step.type !== INSTRUCTION_TYPE.MOVE) return true;
-  return typeof step.path === 'string' && typeof step.ETA === 'number' && step.ETA > 0;
 }
 
 /** Validates the content of a program file and numbers its lines from 1. */
 export function toProgram(program: number, steps: unknown): StoredInstruction[] {
   if (!Array.isArray(steps)) throw new Error('A mission program must be a list of instructions');
 
-  return steps.map((step, index) => {
+  return steps.map((step: unknown, index) => {
     const line = index + 1;
-    if (!isProgramStep(step)) {
-      throw new Error(`Program ${program}, line ${line} is not a valid instruction`);
-    }
+    if (!isProgramStep(step)) throw malformedLine(program, line);
     return { ...step, program, line };
   });
+}
+
+/**
+ * Validates a document read from the database. The app only stores valid lines, but nothing stops
+ * someone from editing the collection by hand.
+ */
+export function toStoredInstruction(document: unknown): StoredInstruction {
+  if (isStoredInstruction(document)) return document;
+
+  const { program, line } = (document ?? {}) as Partial<Record<'program' | 'line', unknown>>;
+  throw malformedLine(program, line);
+}
+
+function malformedLine(program: unknown, line: unknown): Error {
+  return new Error(`Program ${program}, line ${line} is not a valid instruction`);
 }

@@ -9,8 +9,8 @@ export const LINK_STATE = {
 export type LinkState = (typeof LINK_STATE)[keyof typeof LINK_STATE];
 
 const LINK_LABEL: Record<LinkState, string> = {
-  online: 'Link to Mission Control: online',
-  offline: 'Link to Mission Control: offline',
+  [LINK_STATE.ONLINE]: 'Link to Mission Control: online',
+  [LINK_STATE.OFFLINE]: 'Link to Mission Control: offline',
 };
 
 const MAX_LOG_ENTRIES = 40;

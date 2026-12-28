@@ -67,13 +67,45 @@ interface Ground {
   valid: Float32Array;
 }
 
+interface Pixel {
+  x: number;
+  y: number;
+}
+
+/** Ground that walls separate from the rest. */
+interface Patch {
+  /** Indexes of its pixels. */
+  pixels: number[];
+  /** False when it reaches the edge of the map. */
+  enclosed: boolean;
+}
+
 interface Crater {
   /** Indexes of the enclosed pixels. */
   pixels: number[];
 }
 
-function readGround(image: PixelImage): Ground {
-  const { width, height, data } = image;
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+/** How strong a color is, from 0 for white, grey and black to 1 for a pure color. */
+function saturationOf(red: number, green: number, blue: number): number {
+  const brightest = Math.max(red, green, blue);
+  return brightest > 0 ? (brightest - Math.min(red, green, blue)) / brightest : 0;
+}
+
+/** Marks a printed pixel as not being ground, along with the ones around it. */
+function maskLabel(valid: Float32Array, width: number, height: number, x: number, y: number): void {
+  const left = Math.max(0, x - LABEL_HALO);
+  const right = Math.min(width, x + LABEL_HALO + 1);
+  for (let row = Math.max(0, y - LABEL_HALO); row <= Math.min(height - 1, y + LABEL_HALO); row++) {
+    valid.fill(0, row * width + left, row * width + right);
+  }
+}
+
+/** Reads how bright every pixel is, and which ones show ground. */
+function readGround({ width, height, data }: PixelImage): Ground {
   const luminance = new Float32Array(width * height);
   const valid = new Float32Array(width * height).fill(1);
 
@@ -83,15 +115,11 @@ function readGround(image: PixelImage): Ground {
       const red = (data[pixel * 4] ?? 0) / 255;
       const green = (data[pixel * 4 + 1] ?? 0) / 255;
       const blue = (data[pixel * 4 + 2] ?? 0) / 255;
+      // The share of each color in how bright the eye sees it (Rec. 709).
       luminance[pixel] = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
 
-      const brightest = Math.max(red, green, blue);
-      const saturation = brightest > 0 ? (brightest - Math.min(red, green, blue)) / brightest : 0;
-      if (saturation >= MIN_GROUND_SATURATION) continue;
-      for (let row = Math.max(0, y - LABEL_HALO); row <= Math.min(height - 1, y + LABEL_HALO); row++) {
-        const start = row * width;
-        valid.fill(0, start + Math.max(0, x - LABEL_HALO), start + Math.min(width, x + LABEL_HALO + 1));
-      }
+      const isPrinted = saturationOf(red, green, blue) < MIN_GROUND_SATURATION;
+      if (isPrinted) maskLabel(valid, width, height, x, y);
     }
   }
   return { luminance, valid };
@@ -111,7 +139,7 @@ function boxBlur(
   for (let line = 0; line < lines; line++) {
     const start = line * lineStep;
     const at = (index: number): number =>
-      source[start + Math.min(Math.max(index, 0), length - 1) * step] ?? 0;
+      source[start + clamp(index, 0, length - 1) * step] ?? 0;
 
     let sum = 0;
     for (let index = -radius; index <= radius; index++) sum += at(index);
@@ -163,58 +191,86 @@ function meanGround({ luminance, valid }: Ground): number {
   return count > 0 ? sum / count : 0;
 }
 
+/** The biggest difference in luminance within a few pixels of this one. */
+function contrastAt(
+  luminance: Float32Array,
+  width: number,
+  height: number,
+  x: number,
+  y: number,
+): number {
+  let low = Infinity;
+  let high = -Infinity;
+  for (let row = Math.max(0, y - WALL_REACH); row <= Math.min(height - 1, y + WALL_REACH); row++) {
+    for (let col = Math.max(0, x - WALL_REACH); col <= Math.min(width - 1, x + WALL_REACH); col++) {
+      const value = luminance[row * width + col] ?? 0;
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+    }
+  }
+  return high - low;
+}
+
 /** Marks the pixels where the luminance changes sharply within a few pixels. */
 function findWalls(luminance: Float32Array, width: number): Uint8Array {
   const height = luminance.length / width;
   const walls = new Uint8Array(luminance.length);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      let low = Infinity;
-      let high = -Infinity;
-      for (let row = Math.max(0, y - WALL_REACH); row <= Math.min(height - 1, y + WALL_REACH); row++) {
-        for (let col = Math.max(0, x - WALL_REACH); col <= Math.min(width - 1, x + WALL_REACH); col++) {
-          const value = luminance[row * width + col] ?? 0;
-          low = Math.min(low, value);
-          high = Math.max(high, value);
-        }
-      }
-      if (high - low > WALL_CONTRAST) walls[y * width + x] = 1;
+      if (contrastAt(luminance, width, height, x, y) > WALL_CONTRAST) walls[y * width + x] = 1;
     }
   }
   return walls;
 }
 
+/** Collects the patch of ground around `seed`, and marks its pixels as visited. */
+function floodFill(seed: number, visited: Uint8Array, width: number): Patch {
+  const height = visited.length / width;
+  const pixels = [seed];
+  let enclosed = true;
+  visited[seed] = 1;
+
+  // The list grows while it is read: a flood fill without recursion.
+  for (const pixel of pixels) {
+    const x = pixel % width;
+    const y = (pixel - x) / width;
+    if (x === 0 || y === 0 || x === width - 1 || y === height - 1) enclosed = false;
+    const neighbors = [
+      x > 0 ? pixel - 1 : pixel,
+      x < width - 1 ? pixel + 1 : pixel,
+      y > 0 ? pixel - width : pixel,
+      y < height - 1 ? pixel + width : pixel,
+    ];
+    for (const neighbor of neighbors) {
+      if (visited[neighbor]) continue;
+      visited[neighbor] = 1;
+      pixels.push(neighbor);
+    }
+  }
+  return { pixels, enclosed };
+}
+
 /** Every patch of ground that walls cut off from the edge of the map. */
 function findCraters(luminance: Float32Array, width: number): Crater[] {
-  const height = luminance.length / width;
+  // The walls count as visited, so no patch goes through them.
   const visited = findWalls(luminance, width);
   const craters: Crater[] = [];
 
   for (let seed = 0; seed < visited.length; seed++) {
     if (visited[seed]) continue;
-    visited[seed] = 1;
-    const pixels = [seed];
-    let enclosed = true;
-    // The list grows while it is read: a flood fill without recursion.
-    for (const pixel of pixels) {
-      const x = pixel % width;
-      const y = (pixel - x) / width;
-      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) enclosed = false;
-      const neighbors = [
-        x > 0 ? pixel - 1 : pixel,
-        x < width - 1 ? pixel + 1 : pixel,
-        y > 0 ? pixel - width : pixel,
-        y < height - 1 ? pixel + width : pixel,
-      ];
-      for (const neighbor of neighbors) {
-        if (visited[neighbor]) continue;
-        visited[neighbor] = 1;
-        pixels.push(neighbor);
-      }
-    }
+    const { pixels, enclosed } = floodFill(seed, visited, width);
     if (enclosed && pixels.length >= MIN_CRATER_PIXELS) craters.push({ pixels });
   }
   return craters;
+}
+
+/** From a pixel to the nearest one of the outline. */
+function distanceTo(outline: readonly Pixel[], x: number, y: number): number {
+  let distance = Infinity;
+  for (const point of outline) {
+    distance = Math.min(distance, Math.hypot(point.x - x, point.y - y));
+  }
+  return distance;
 }
 
 /** Digs a bowl into the enclosed ground and raises a rim around it, following its outline. */
@@ -222,7 +278,7 @@ function digCrater(heights: Float32Array, width: number, { pixels }: Crater): vo
   const height = heights.length / width;
   const radius = Math.sqrt(pixels.length / Math.PI) + RIM_OFFSET;
   const inside = new Set(pixels);
-  const outline = pixels
+  const outline: Pixel[] = pixels
     .filter((pixel) => [1, -1, width, -width].some((step) => !inside.has(pixel + step)))
     .map((pixel) => ({ x: pixel % width, y: Math.floor(pixel / width) }));
 
@@ -235,14 +291,11 @@ function digCrater(heights: Float32Array, width: number, { pixels }: Crater): vo
   for (let y = Math.max(0, Math.min(...ys) - reach); y <= bottom; y++) {
     for (let x = Math.max(0, Math.min(...xs) - reach); x <= right; x++) {
       const pixel = y * width + x;
-      let distance = Infinity;
-      for (const point of outline) {
-        distance = Math.min(distance, Math.hypot(point.x - x, point.y - y));
-      }
+      const distance = distanceTo(outline, x, y);
       // Distance from the crest of the rim: positive towards the middle of the crater.
       const inward = RIM_OFFSET + (inside.has(pixel) ? distance : -distance);
       const rim = Math.exp(-((inward / (radius * RIM_FADE)) ** 2)) * CRATER_RIM * radius;
-      const fromMiddle = 1 - Math.min(Math.max(inward / radius, 0), 1);
+      const fromMiddle = 1 - clamp(inward / radius, 0, 1);
       heights[pixel] = (heights[pixel] ?? 0) + rim - (1 - fromMiddle ** 2) * CRATER_DEPTH * radius;
     }
   }
@@ -250,8 +303,8 @@ function digCrater(heights: Float32Array, width: number, { pixels }: Crater): vo
 
 /** Reads a grid of values that covers its area from edge to edge, clamped at the edges. */
 function interpolate(values: Float32Array, size: GridSize, column: number, row: number): number {
-  const x = Math.min(Math.max(column, 0), size.columns - 1);
-  const y = Math.min(Math.max(row, 0), size.rows - 1);
+  const x = clamp(column, 0, size.columns - 1);
+  const y = clamp(row, 0, size.rows - 1);
   const left = Math.floor(x);
   const top = Math.floor(y);
   const right = Math.min(left + 1, size.columns - 1);
@@ -264,6 +317,21 @@ function interpolate(values: Float32Array, size: GridSize, column: number, row: 
   return north + (south - north) * (y - top);
 }
 
+/** Brings a value for each pixel to a grid that covers the image from edge to edge. */
+function resample(values: Float32Array, { width, height }: PixelImage, grid: GridSize): Float32Array {
+  const source: GridSize = { columns: width, rows: height };
+  const result = new Float32Array(grid.columns * grid.rows);
+  for (let row = 0; row < grid.rows; row++) {
+    for (let column = 0; column < grid.columns; column++) {
+      // Grid points sit on the edges of the area, pixels are sampled at their centers.
+      const x = (column / (grid.columns - 1)) * width - 0.5;
+      const y = (row / (grid.rows - 1)) * height - 0.5;
+      result[row * grid.columns + column] = interpolate(values, source, x, y);
+    }
+  }
+  return result;
+}
+
 /** The relief of `area`, deduced from the image that covers exactly that area. */
 export function createHeightField(image: PixelImage, area: MapArea, grid: GridSize): HeightField {
   const { width } = image;
@@ -272,25 +340,18 @@ export function createHeightField(image: PixelImage, area: MapArea, grid: GridSi
   const broad = blurGround(ground, width, BROAD_RADIUS, () => mean);
   const fine = blurGround(ground, width, FINE_RADIUS, (pixel) => broad[pixel] ?? mean);
 
+  // Hills come from the broad blur, and small bumps from what the fine one adds to it.
   const relief = broad.map(
     (value, pixel) => (value - mean) * BROAD_HEIGHT + ((fine[pixel] ?? value) - value) * FINE_HEIGHT,
   );
+
+  // The edges of a label would look like walls, so it is painted over first.
   const unlabelled = ground.luminance.map((value, pixel) =>
     ground.valid[pixel] ? value : (broad[pixel] ?? mean),
   );
   for (const crater of findCraters(unlabelled, width)) digCrater(relief, width, crater);
 
-  const source: GridSize = { columns: width, rows: image.height };
-  const heights = new Float32Array(grid.columns * grid.rows);
-  for (let row = 0; row < grid.rows; row++) {
-    for (let column = 0; column < grid.columns; column++) {
-      // Grid points sit on the edges of the area, pixels are sampled at their centers.
-      const x = (column / (grid.columns - 1)) * width - 0.5;
-      const y = (row / (grid.rows - 1)) * image.height - 0.5;
-      heights[row * grid.columns + column] = interpolate(relief, source, x, y);
-    }
-  }
-  return { ...area, ...grid, heights };
+  return { ...area, ...grid, heights: resample(relief, image, grid) };
 }
 
 /** The height of the surface at a world position. Outside the map, that of the nearest edge. */

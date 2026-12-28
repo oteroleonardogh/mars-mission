@@ -1,22 +1,30 @@
-import type { Server } from 'socket.io';
+import type { Server, Socket } from 'socket.io';
 
 import {
   isLocationReport,
+  type LocationReport,
   ROVER_NICKNAME,
   type RoverToServerEvents,
   type ServerToRoverEvents,
 } from '../../shared/protocol.ts';
 import type { InstructionRepository } from './instruction.ts';
-import { createRoverSession } from './mission-control.ts';
+import { createRoverSession, type RoverSession } from './mission-control.ts';
+
+const MAX_LOGGED_PICTURE_LENGTH = 200;
 
 /** What the server remembers about a connection. */
 export interface RoverSocketData {
   nickname?: string;
 }
 
-const MAX_LOGGED_PICTURE_LENGTH = 200;
-
 export type MissionServer = Server<
+  RoverToServerEvents,
+  ServerToRoverEvents,
+  Record<string, never>,
+  RoverSocketData
+>;
+
+type RoverLink = Socket<
   RoverToServerEvents,
   ServerToRoverEvents,
   Record<string, never>,
@@ -26,6 +34,36 @@ export type MissionServer = Server<
 export interface GatewayLogger {
   info(message: string): void;
   error(message: string, cause?: unknown): void;
+}
+
+function logReport(report: LocationReport, logger: GatewayLogger): void {
+  logger.info(`${ROVER_NICKNAME} sent location: (${report.x}, ${report.y})`);
+  if (!report.picture) return;
+
+  // The name comes from the network: keep it short and on one line in the log.
+  const picture = JSON.stringify(report.picture.slice(0, MAX_LOGGED_PICTURE_LENGTH));
+  logger.info(`Picture received with last location: ${picture}`);
+}
+
+/** Answers a report with the next line of the program, or with silence once it is over. */
+async function sendNextInstruction(
+  link: RoverLink,
+  session: RoverSession,
+  report: LocationReport,
+  logger: GatewayLogger,
+): Promise<void> {
+  try {
+    const instruction = await session.nextInstruction(report);
+    if (instruction === null) {
+      logger.info('There are no more program instructions to send');
+      return;
+    }
+    logger.info(`Sending instruction ${instruction.line} (${instruction.type}) to Mars Rover`);
+    link.emit('instruction', instruction);
+  } catch (cause) {
+    // The rover waits where it is. The cause names the line when the line is to blame.
+    logger.error('Could not read the next instruction', cause);
+  }
 }
 
 /**
@@ -38,6 +76,7 @@ export function attachMissionGateway(
   logger: GatewayLogger = console,
 ): void {
   io.on('connection', (socket) => {
+    // Every connection starts the program again from its first line.
     const session = createRoverSession(repository);
 
     // Payloads come from the network, so they are checked even though they are typed.
@@ -50,24 +89,8 @@ export function attachMissionGateway(
     socket.on('location', async (report: unknown) => {
       if (socket.data.nickname !== ROVER_NICKNAME || !isLocationReport(report)) return;
 
-      logger.info(`${ROVER_NICKNAME} sent location: (${report.x}, ${report.y})`);
-      if (report.picture) {
-        // The name comes from the network: keep it short and on one line in the log.
-        const picture = JSON.stringify(report.picture.slice(0, MAX_LOGGED_PICTURE_LENGTH));
-        logger.info(`Picture received with last location: ${picture}`);
-      }
-
-      try {
-        const instruction = await session.nextInstruction(report);
-        if (instruction === null) {
-          logger.info('There are no more program instructions to send');
-          return;
-        }
-        logger.info(`Sending instruction ${instruction.line} (${instruction.type}) to Mars Rover`);
-        socket.emit('instruction', instruction);
-      } catch (cause) {
-        logger.error('Could not read the next instruction', cause);
-      }
+      logReport(report, logger);
+      await sendNextInstruction(socket, session, report, logger);
     });
 
     socket.on('disconnect', () => {

@@ -202,16 +202,19 @@ function createCanopyGeometry(): BufferGeometry {
   const colors: number[] = [];
   const pale = new Color(0xf3ede2);
   const bright = new Color(0xd9622b);
-  for (let vertex = 0; vertex < positions.count; vertex += 3) {
-    // The middle of the triangle tells the gore: its corners are on the seams.
+  /** Which gore a triangle is in. Its corners are on the seams, but its middle never is. */
+  function goreOf(triangle: number): number {
     let x = 0;
     let z = 0;
-    for (let corner = vertex; corner < vertex + 3; corner++) {
+    for (let corner = triangle; corner < triangle + 3; corner++) {
       x += positions.getX(corner);
       z += positions.getZ(corner);
     }
-    const gore = Math.floor((Math.atan2(z, x) / (2 * Math.PI) + 1) * CANOPY.gores);
-    const color = gore % 2 === 0 ? pale : bright;
+    return Math.floor((Math.atan2(z, x) / (2 * Math.PI) + 1) * CANOPY.gores);
+  }
+
+  for (let triangle = 0; triangle < positions.count; triangle += 3) {
+    const color = goreOf(triangle) % 2 === 0 ? pale : bright;
     for (let corner = 0; corner < 3; corner++) colors.push(color.r, color.g, color.b);
   }
   dome.setAttribute('color', new Float32BufferAttribute(colors, 3));
@@ -365,6 +368,7 @@ export function createLander(site: Vector3, up: Vector3, heightAt: HeightAt): La
   }
 
   const deck = new Vector3();
+  /** Where the lander is sideways, from the site, in meters. */
   const place = new Vector3();
   const tilt = new Quaternion().setFromUnitVectors(VERTICAL, up);
   const rollAxis = new Vector3().crossVectors(APPROACH, VERTICAL).normalize();
@@ -372,6 +376,41 @@ export function createLander(site: Vector3, up: Vector3, heightAt: HeightAt): La
   const turn = new Quaternion();
   let yaw = 0;
   let aimedYaw = 0;
+
+  function openPetals(state: LandingState): void {
+    for (const petal of petals) petal.setInflation(state.inflation);
+    swing(state.petals);
+    const spread = MathUtils.smoothstep(state.petals, APRON_SPREAD_START, 1);
+    apron.visible = spread > 0;
+    apron.scale.set(spread, 1, spread);
+  }
+
+  function turnBody(state: LandingState): void {
+    roll.setFromAxisAngle(rollAxis, state.roll * ROLL_TURNS * 2 * Math.PI);
+    turn.setFromAxisAngle(VERTICAL, yaw);
+    body.quaternion.copy(roll).multiply(tilt).multiply(turn);
+  }
+
+  /** Puts the body and the parachute where they are. The body has to be turned already. */
+  function placeParts(state: LandingState): void {
+    place.copy(APPROACH).multiplyScalar(state.drift);
+    const x = site.x + place.x * SCALE;
+    const z = site.z + place.z * SCALE;
+    const ground = (heightAt(x, z) - site.y) / SCALE;
+    const onBags = support();
+    const onGround = DECK_HEIGHT + FACE_DISTANCE;
+    const height = ground + state.altitude + MathUtils.lerp(onGround, onBags, state.inflation);
+    // On a slope the middle of the tetrahedron is not right above the base petal, which has to
+    // stay on the site.
+    body.position.set(place.x, height - FACE_DISTANCE, place.z).addScaledVector(up, FACE_DISTANCE);
+    deck.set(x, site.y + (height - FACE_DISTANCE) * SCALE, z);
+
+    parachute.object.visible = state.parachuteAway < 1;
+    parachute.setOpacity(1 - state.parachuteAway);
+    parachute.object.position
+      .set(place.x, ground + Math.max(state.altitude, RELEASE_ALTITUDE) + onBags * 2, place.z)
+      .addScaledVector(PARACHUTE_ESCAPE, state.parachuteAway ** 2);
+  }
 
   return {
     object,
@@ -387,33 +426,9 @@ export function createLander(site: Vector3, up: Vector3, heightAt: HeightAt): La
       const rolling = state.phase === LANDING_PHASE.DESCENT || state.phase === LANDING_PHASE.BOUNCE;
       if (rolling) yaw += (aimedYaw - yaw) * (1 - Math.exp(-AIM_RATE * deltaSeconds));
 
-      for (const petal of petals) petal.setInflation(state.inflation);
-      swing(state.petals);
-      const spread = MathUtils.smoothstep(state.petals, APRON_SPREAD_START, 1);
-      apron.visible = spread > 0;
-      apron.scale.set(spread, 1, spread);
-
-      roll.setFromAxisAngle(rollAxis, state.roll * ROLL_TURNS * 2 * Math.PI);
-      turn.setFromAxisAngle(VERTICAL, yaw);
-      body.quaternion.copy(roll).multiply(tilt).multiply(turn);
-
-      place.copy(APPROACH).multiplyScalar(state.drift);
-      const x = site.x + place.x * SCALE;
-      const z = site.z + place.z * SCALE;
-      const ground = (heightAt(x, z) - site.y) / SCALE;
-      const onBags = support();
-      const onGround = DECK_HEIGHT + FACE_DISTANCE;
-      const height = ground + state.altitude + MathUtils.lerp(onGround, onBags, state.inflation);
-      // On a slope the middle of the tetrahedron is not right above the base petal, which has to
-      // stay on the site.
-      body.position.set(place.x, height - FACE_DISTANCE, place.z).addScaledVector(up, FACE_DISTANCE);
-      deck.set(x, site.y + (height - FACE_DISTANCE) * SCALE, z);
-
-      parachute.object.visible = state.parachuteAway < 1;
-      parachute.setOpacity(1 - state.parachuteAway);
-      parachute.object.position
-        .set(place.x, ground + Math.max(state.altitude, RELEASE_ALTITUDE) + onBags * 2, place.z)
-        .addScaledVector(PARACHUTE_ESCAPE, state.parachuteAway ** 2);
+      openPetals(state);
+      turnBody(state);
+      placeParts(state);
     },
   };
 }

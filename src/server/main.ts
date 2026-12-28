@@ -3,11 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type Server as HttpServer } from 'node:http';
 import path from 'node:path';
 
-import express from 'express';
+import express, { type Express } from 'express';
 import { Server } from 'socket.io';
 
 import { loadConfig } from './config.ts';
 import { connectDatabase, type Database } from './db.ts';
+import { messageOf } from './errors.ts';
 import { createHttpApp } from './http.ts';
 import { DEFAULT_PROGRAM } from './mission/mission-control.ts';
 import {
@@ -27,14 +28,38 @@ interface MissionControl {
 const root = path.resolve(import.meta.dirname, '../..');
 const config = loadConfig();
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-async function createMissionControl(): Promise<MissionControl> {
+/** Stores the shipped program in the database, unless it is already there. */
+async function loadProgram(): Promise<void> {
   const steps: unknown = JSON.parse(await readFile(path.join(root, 'data/program-1.json'), 'utf8'));
   const seeded = await seedProgram(DEFAULT_PROGRAM, steps);
   console.log(seeded ? 'Mars Rover program loaded in DB' : 'Mars Rover program already loaded in DB');
+}
+
+/** Serves the browser app from its source, with hot reload. Returns how to stop doing it. */
+async function serveClientSource(app: Express, server: HttpServer): Promise<() => Promise<void>> {
+  // One process, one port: Vite runs inside Express and shares its HTTP server for hot reload.
+  const { createServer: createViteServer } = await import('vite');
+  const vite = await createViteServer({
+    root,
+    appType: 'spa',
+    server: { middlewareMode: true, hmr: { server } },
+  });
+  app.use(vite.middlewares);
+  return () => vite.close();
+}
+
+/** Serves the browser app that `npm run build` left in dist/client. */
+function serveBuiltClient(app: Express): void {
+  const clientDir = path.join(root, 'dist/client');
+  if (!existsSync(path.join(clientDir, 'index.html'))) {
+    throw new Error('The browser app is not built yet. Run "npm start" or "npm run build" first.');
+  }
+  app.use(express.static(clientDir));
+}
+
+/** Puts the pieces together: the program, the JSON API, the rover's link and the browser app. */
+async function createMissionControl(): Promise<MissionControl> {
+  await loadProgram();
 
   const repository = createMongooseInstructionRepository();
   const app = createHttpApp(repository);
@@ -42,23 +67,9 @@ async function createMissionControl(): Promise<MissionControl> {
   const io: MissionServer = new Server(server);
   attachMissionGateway(io, repository);
 
-  if (config.dev) {
-    // One process, one port: Vite runs inside Express and shares its HTTP server for hot reload.
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      root,
-      appType: 'spa',
-      server: { middlewareMode: true, hmr: { server } },
-    });
-    app.use(vite.middlewares);
-    return { server, io, closeClient: () => vite.close() };
-  }
+  if (config.dev) return { server, io, closeClient: await serveClientSource(app, server) };
 
-  const clientDir = path.join(root, 'dist/client');
-  if (!existsSync(path.join(clientDir, 'index.html'))) {
-    throw new Error('The browser app is not built yet. Run "npm start" or "npm run build" first.');
-  }
-  app.use(express.static(clientDir));
+  serveBuiltClient(app);
   return { server, io, closeClient: async () => {} };
 }
 

@@ -1,6 +1,9 @@
-import { routeFrom } from '../../shared/path.ts';
-import { INSTRUCTION_TYPE, type MapPoint, type RoverInstruction } from '../../shared/protocol.ts';
-import type { InstructionRepository, StoredInstruction } from './instruction.ts';
+import {
+  toRoverInstruction,
+  type MapPoint,
+  type RoverInstruction,
+} from '../../shared/instruction-language.ts';
+import type { InstructionRepository } from './instruction.ts';
 
 /** The program every rover runs. The original demo shipped a single one. */
 export const DEFAULT_PROGRAM = 1;
@@ -14,17 +17,6 @@ export interface RoverSession {
   nextInstruction(location: MapPoint): Promise<RoverInstruction | null>;
 }
 
-function toRoverInstruction(stored: StoredInstruction, location: MapPoint): RoverInstruction {
-  if (stored.type !== INSTRUCTION_TYPE.MOVE) return { type: stored.type, line: stored.line };
-
-  return {
-    type: stored.type,
-    line: stored.line,
-    waypoints: routeFrom(location, stored.path ?? ''),
-    etaMs: stored.ETA ?? 0,
-  };
-}
-
 export function createRoverSession(
   repository: InstructionRepository,
   program: number = DEFAULT_PROGRAM,
@@ -35,6 +27,7 @@ export function createRoverSession(
   let queue: Promise<unknown> = Promise.resolve();
 
   async function advance(location: MapPoint): Promise<RoverInstruction | null> {
+    // A line that cannot be read rejects here, before it counts as sent: the program stops at it.
     const stored = await repository.findNext(program, lastLine);
     if (stored === null) return null;
 

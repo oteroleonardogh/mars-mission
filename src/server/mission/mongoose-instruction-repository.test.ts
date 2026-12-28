@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 
+import mongoose from 'mongoose';
+
 import { connectDatabase, type Database } from '../db.ts';
 import {
   createMongooseInstructionRepository,
@@ -60,4 +62,19 @@ test('a program that was never stored is empty', async () => {
 
   assert.deepEqual(await repository.list(2), []);
   assert.equal(await repository.findNext(2, 0), null);
+});
+
+test('a malformed document is refused with its place in the program, however it got there', async () => {
+  // Straight into the collection, as someone editing the database by hand would do.
+  await mongoose.connection.collection('instructions').insertMany([
+    { program: 9, line: 1, type: 'take_picture' },
+    { program: 9, line: 2, type: 'dance' },
+    { program: 9, line: 3, type: 'move', ETA: 1000 },
+  ]);
+  const repository = createMongooseInstructionRepository();
+
+  assert.equal((await repository.findNext(9, 0))?.type, 'take_picture');
+  await assert.rejects(repository.findNext(9, 1), /Program 9, line 2 is not a valid instruction/);
+  await assert.rejects(repository.findNext(9, 2), /Program 9, line 3 is not a valid instruction/);
+  await assert.rejects(repository.list(9), /Program 9, line 2 is not a valid instruction/);
 });

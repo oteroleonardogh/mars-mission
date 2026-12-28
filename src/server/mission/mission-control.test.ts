@@ -70,3 +70,29 @@ test('a move without a path or a positive ETA is rejected', () => {
   assert.throws(() => toProgram(1, [{ type: 'move', ETA: 1000 }]), /line 1 is not a valid/);
   assert.throws(() => toProgram(1, [{ type: 'move', path: 'l1,1', ETA: 0 }]), /line 1/);
 });
+
+test('a move along a curve is rejected: the rover only drives straight legs', () => {
+  assert.throws(() => toProgram(1, [{ type: 'move', path: 'c1,1,2,2,3,3', ETA: 1000 }]), /line 1/);
+});
+
+test('a program that is not a list is rejected', () => {
+  assert.throws(() => toProgram(1, { type: 'take_picture' }), /must be a list of instructions/);
+});
+
+test('the program stops at a line that cannot be read, and never skips it', async () => {
+  const asked: number[] = [];
+  const session = createRoverSession({
+    findNext: async (_program, afterLine) => {
+      asked.push(afterLine);
+      if (afterLine === 0) return { program: 1, line: 1, type: 'take_picture' };
+      throw new Error('Program 1, line 2 is not a valid instruction');
+    },
+    list: async () => [],
+  });
+  const here = { x: 0, y: 0 };
+
+  assert.equal((await session.nextInstruction(here))?.line, 1);
+  await assert.rejects(session.nextInstruction(here), /line 2 is not a valid/);
+  await assert.rejects(session.nextInstruction(here), /line 2 is not a valid/);
+  assert.deepEqual(asked, [0, 1, 1]);
+});

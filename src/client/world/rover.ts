@@ -67,6 +67,8 @@ const LOCATOR_OPACITY = { far: 0.8, closeUp: 0.3 } as const;
 const LOCATOR_LIFT = 0.25;
 /** How far the pulse grows beyond the steady ring. */
 const PULSE_GROWTH = 1.3;
+/** How visible the pulse is when it starts, as a share of the steady ring. */
+const PULSE_OPACITY = 0.8;
 /** How quickly the rover leans with the slope. Higher is snappier. */
 const LEAN_RATE = 8;
 /** Folded for the flight, the side panels stand up on their hinges and the mast lies on the deck. */
@@ -93,7 +95,19 @@ export interface Rover {
   animate(deltaSeconds: number, zoom: number): void;
 }
 
+/** A side panel, on the hinge it folds around. */
+interface Wing {
+  hinge: Group;
+  /** -1 on its right, 1 on its left. */
+  side: number;
+}
+
 const VERTICAL = new Vector3(0, 1, 0);
+
+/** How much of the way to a goal is covered in this time. A higher `rate` gets there sooner. */
+function easing(rate: number, deltaSeconds: number): number {
+  return 1 - Math.exp(-rate * deltaSeconds);
+}
 
 function shortestTurn(from: number, to: number): number {
   return Math.atan2(Math.sin(to - from), Math.cos(to - from));
@@ -158,60 +172,90 @@ export function createRover(): Rover {
     part(geometry.rotateX(Math.PI / 2), solarCell, 0, PANEL_THICKNESS, 0, parent);
   }
 
-  // The deck is one flat arrow of thin panels: the middle, two side wings and the rear wing.
-  const wingTip = PANEL_SPAN / 2;
-  const tail = -LENGTH / 2;
-  panel([[-0.3, 0.62], [0.3, 0.62], [0.5, 0.3], [0.5, -0.4], [-0.5, -0.4], [-0.5, 0.3]]);
-  const wings = [-1, 1].map((side) => {
-    const hinge = joint(side * WING_HINGE, DECK_HEIGHT, 0);
-    const reach = side * (wingTip - WING_HINGE);
-    panel([[0, 0.28], [reach, 0.02], [reach, -0.4], [0, -0.4]], hinge);
-    return { hinge, side };
-  });
-  panel([[-0.5, -0.42], [0.5, -0.42], [0.26, tail], [-0.26, tail]]);
-  const bodyHeight = DECK_HEIGHT - BODY.height / 2;
-  part(new BoxGeometry(BODY.width, BODY.height, BODY.length), foil, 0, bodyHeight, 0);
+  /**
+   * The deck is one flat arrow of thin panels: the middle, two side wings and the rear wing.
+   * Returns the wings, which fold.
+   */
+  function buildSolarPanels(): Wing[] {
+    const wingTip = PANEL_SPAN / 2;
+    const tail = -LENGTH / 2;
+    panel([[-0.3, 0.62], [0.3, 0.62], [0.5, 0.3], [0.5, -0.4], [-0.5, -0.4], [-0.5, 0.3]]);
+    const wings = [-1, 1].map((side) => {
+      const hinge = joint(side * WING_HINGE, DECK_HEIGHT, 0);
+      const reach = side * (wingTip - WING_HINGE);
+      panel([[0, 0.28], [reach, 0.02], [reach, -0.4], [0, -0.4]], hinge);
+      return { hinge, side };
+    });
+    panel([[-0.5, -0.42], [0.5, -0.42], [0.26, tail], [-0.26, tail]]);
+    return wings;
+  }
 
-  // Rocker-bogie suspension: on each side a rocker holds the front wheel and a bogie the other two.
-  const wheels: Group[] = [];
-  const wheelGeometry = new CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, WHEEL_WIDTH, 14);
-  const frontWheel = WHEELBASE / 2;
-  for (const side of [-1, 1]) {
-    const x = side * (TRACK / 2 - WHEEL_WIDTH / 2 - TUBE_RADIUS);
-    const pivot = new Vector3(x, 0.45, 0.12);
-    const knee = new Vector3(x, 0.4, frontWheel);
-    const bogie = new Vector3(x, 0.34, -frontWheel / 2);
-    tube(new Vector3(0, pivot.y, pivot.z), pivot);
-    tube(pivot, knee);
-    tube(knee, new Vector3(x, WHEEL_RADIUS, frontWheel));
-    tube(pivot, bogie);
-    for (const z of [0, -frontWheel]) tube(bogie, new Vector3(x, WHEEL_RADIUS, z));
+  function buildBody(): void {
+    const middle = DECK_HEIGHT - BODY.height / 2;
+    part(new BoxGeometry(BODY.width, BODY.height, BODY.length), foil, 0, middle, 0);
+  }
 
-    for (const z of [frontWheel, 0, -frontWheel]) {
-      const axle = new Group();
-      axle.position.set((side * TRACK) / 2, WHEEL_RADIUS, z);
-      part(wheelGeometry, rubber, 0, 0, 0, axle).rotation.z = Math.PI / 2;
-      model.add(axle);
-      wheels.push(axle);
+  /**
+   * Rocker-bogie suspension: on each side a rocker holds the front wheel and a bogie the other two.
+   * Returns the six axles, which turn.
+   */
+  function buildWheels(): Group[] {
+    const axles: Group[] = [];
+    const wheelGeometry = new CylinderGeometry(WHEEL_RADIUS, WHEEL_RADIUS, WHEEL_WIDTH, 14);
+    const frontWheel = WHEELBASE / 2;
+    for (const side of [-1, 1]) {
+      const x = side * (TRACK / 2 - WHEEL_WIDTH / 2 - TUBE_RADIUS);
+      const pivot = new Vector3(x, 0.45, 0.12);
+      const knee = new Vector3(x, 0.4, frontWheel);
+      const bogie = new Vector3(x, 0.34, -frontWheel / 2);
+      tube(new Vector3(0, pivot.y, pivot.z), pivot);
+      tube(pivot, knee);
+      tube(knee, new Vector3(x, WHEEL_RADIUS, frontWheel));
+      tube(pivot, bogie);
+      for (const z of [0, -frontWheel]) tube(bogie, new Vector3(x, WHEEL_RADIUS, z));
+
+      for (const z of [frontWheel, 0, -frontWheel]) {
+        const axle = new Group();
+        axle.position.set((side * TRACK) / 2, WHEEL_RADIUS, z);
+        part(wheelGeometry, rubber, 0, 0, 0, axle).rotation.z = Math.PI / 2;
+        model.add(axle);
+        axles.push(axle);
+      }
     }
+    return axles;
   }
 
-  // Camera mast: a thin pole with a short bar on top, and two lenses looking ahead.
-  const eyeLevel = MAST_TOP - CAMERA_BAR.height / 2;
-  const mast = joint(MAST.x, DECK_HEIGHT, MAST.z);
-  const barHeight = eyeLevel - DECK_HEIGHT;
-  tube(new Vector3(), new Vector3(0, barHeight, 0), MAST.radius, mast);
-  const bar = new BoxGeometry(CAMERA_BAR.width, CAMERA_BAR.height, CAMERA_BAR.height);
-  part(bar, shell, 0, barHeight, 0, mast);
-  for (const eye of [-0.12, 0.12]) {
-    const lens = new CylinderGeometry(0.03, 0.03, 0.04, 12);
-    part(lens, glass, eye, barHeight, 0.06, mast).rotation.x = Math.PI / 2;
+  /**
+   * Camera mast: a thin pole with a short bar on top, and two lenses looking ahead.
+   * Returns the joint at its foot, where it folds.
+   */
+  function buildMast(): Group {
+    const foot = joint(MAST.x, DECK_HEIGHT, MAST.z);
+    const eyeLevel = MAST_TOP - CAMERA_BAR.height / 2;
+    const barHeight = eyeLevel - DECK_HEIGHT;
+    tube(new Vector3(), new Vector3(0, barHeight, 0), MAST.radius, foot);
+    const bar = new BoxGeometry(CAMERA_BAR.width, CAMERA_BAR.height, CAMERA_BAR.height);
+    part(bar, shell, 0, barHeight, 0, foot);
+    for (const eye of [-0.12, 0.12]) {
+      const lens = new CylinderGeometry(0.03, 0.03, 0.04, 12);
+      part(lens, glass, eye, barHeight, 0.06, foot).rotation.x = Math.PI / 2;
+    }
+    return foot;
   }
 
-  // High-gain antenna disc on its post, and the low-gain stick.
-  tube(new Vector3(-0.3, DECK_HEIGHT, -0.1), new Vector3(-0.3, 0.86, -0.1), 0.015);
-  part(new CylinderGeometry(0.14, 0.14, 0.02, 24), shell, -0.3, 0.88, -0.1).rotation.set(0.5, 0, 0.3);
-  tube(new Vector3(-0.36, DECK_HEIGHT, 0.24), new Vector3(-0.36, 1.15, 0.24), 0.012);
+  /** The high-gain antenna, a disc on its post, and the low-gain one, a stick. */
+  function buildAntennas(): void {
+    tube(new Vector3(-0.3, DECK_HEIGHT, -0.1), new Vector3(-0.3, 0.86, -0.1), 0.015);
+    const disc = part(new CylinderGeometry(0.14, 0.14, 0.02, 24), shell, -0.3, 0.88, -0.1);
+    disc.rotation.set(0.5, 0, 0.3);
+    tube(new Vector3(-0.36, DECK_HEIGHT, 0.24), new Vector3(-0.36, 1.15, 0.24), 0.012);
+  }
+
+  const wings = buildSolarPanels();
+  buildBody();
+  const wheels = buildWheels();
+  const mast = buildMast();
+  buildAntennas();
 
   const flashLight = new PointLight(0xffffff, 0, FLASH_REACH);
   flashLight.position.set(MAST.x, MAST_TOP, MAST.z + CAMERA_BAR.height);
@@ -236,6 +280,25 @@ export function createRover(): Rover {
   let pulse = 0;
   const lean = new Quaternion();
 
+  function fadeFlash(deltaSeconds: number): void {
+    flashLight.intensity *= Math.exp(-FLASH_FADE_PER_SECOND * deltaSeconds);
+    if (flashLight.intensity < FLASH_INTENSITY / 1000) flashLight.intensity = 0;
+  }
+
+  function pulseLocator(deltaSeconds: number, zoom: number): void {
+    pulse = (pulse + deltaSeconds / LOCATOR_PERIOD_SECONDS) % 1;
+    const radius = Math.max(LOCATOR_PIXELS / zoom, LOCATOR_MIN_UNITS);
+    // Far away the rings are wide and flat, and would sink into the hills if the ground could
+    // hide them. Close up they are small, and lie on the ground like anything else.
+    const closeUp = radius === LOCATOR_MIN_UNITS;
+    locator.material.depthTest = closeUp;
+    pulseRing.material.depthTest = closeUp;
+    locator.material.opacity = closeUp ? LOCATOR_OPACITY.closeUp : LOCATOR_OPACITY.far;
+    locator.scale.setScalar(radius);
+    pulseRing.scale.setScalar(radius * (1 + pulse * PULSE_GROWTH));
+    pulseRing.material.opacity = PULSE_OPACITY * (1 - pulse) * locator.material.opacity;
+  }
+
   return {
     object,
 
@@ -252,10 +315,10 @@ export function createRover(): Rover {
       for (const wheel of wheels) wheel.rotation.x += spin;
       object.position.copy(position);
       lean.setFromUnitVectors(VERTICAL, up);
-      chassis.quaternion.slerp(lean, 1 - Math.exp(-LEAN_RATE * deltaSeconds));
+      chassis.quaternion.slerp(lean, easing(LEAN_RATE, deltaSeconds));
 
       if (newHeading === null) return;
-      heading += shortestTurn(heading, newHeading) * (1 - Math.exp(-TURN_RATE * deltaSeconds));
+      heading += shortestTurn(heading, newHeading) * easing(TURN_RATE, deltaSeconds);
       model.rotation.y = heading;
     },
 
@@ -263,7 +326,7 @@ export function createRover(): Rover {
       rings.position.y = -drop;
       // They lean with the ground, so on a slope they lie on it instead of cutting into it.
       lean.setFromUnitVectors(VERTICAL, up);
-      rings.quaternion.slerp(lean, 1 - Math.exp(-LEAN_RATE * deltaSeconds));
+      rings.quaternion.slerp(lean, easing(LEAN_RATE, deltaSeconds));
     },
 
     setUnfolded(share) {
@@ -277,20 +340,8 @@ export function createRover(): Rover {
     },
 
     animate(deltaSeconds, zoom) {
-      flashLight.intensity *= Math.exp(-FLASH_FADE_PER_SECOND * deltaSeconds);
-      if (flashLight.intensity < FLASH_INTENSITY / 1000) flashLight.intensity = 0;
-
-      pulse = (pulse + deltaSeconds / LOCATOR_PERIOD_SECONDS) % 1;
-      const radius = Math.max(LOCATOR_PIXELS / zoom, LOCATOR_MIN_UNITS);
-      // Far away the rings are wide and flat, and would sink into the hills if the ground could
-      // hide them. Close up they are small, and lie on the ground like anything else.
-      const closeUp = radius === LOCATOR_MIN_UNITS;
-      locator.material.depthTest = closeUp;
-      pulseRing.material.depthTest = closeUp;
-      locator.material.opacity = closeUp ? LOCATOR_OPACITY.closeUp : LOCATOR_OPACITY.far;
-      locator.scale.setScalar(radius);
-      pulseRing.scale.setScalar(radius * (1 + pulse * PULSE_GROWTH));
-      pulseRing.material.opacity = 0.8 * (1 - pulse) * locator.material.opacity;
+      fadeFlash(deltaSeconds);
+      pulseLocator(deltaSeconds, zoom);
     },
   };
 }
