@@ -23,7 +23,7 @@
  * - An instruction that is well formed but NOT IMPLEMENTED by the rover does no harm. The rover
  *   says so in its log and reports back, and the program goes on.
  */
-import { routeFrom, toWaypoints } from './path.ts';
+import { routeFrom } from './path.ts';
 
 // ---------------------------------------------------------------------------------------------
 // The words
@@ -135,11 +135,19 @@ function isDuration(value: unknown): boolean {
   return Number.isFinite(value) && Number(value) > 0;
 }
 
+/**
+ * A path is written right after the location the rover reported, so it has to open with a command:
+ * numbers first would run into that location and send the rover somewhere else.
+ */
+const OPENS_WITH_A_COMMAND = /^\s*[a-z]/i;
+/** Any location will do to find out whether a path leads somewhere. */
+const SOMEWHERE: MapPoint = { x: 0, y: 0 };
+
 function isDrivablePath(value: unknown): boolean {
-  if (typeof value !== 'string') return false;
+  if (typeof value !== 'string' || !OPENS_WITH_A_COMMAND.test(value)) return false;
   try {
-    toWaypoints(value);
-    return true;
+    // The first waypoint is the rover's own location: a path that adds none leads nowhere.
+    return routeFrom(SOMEWHERE, value).length > 1;
   } catch {
     // It has a command the rover cannot drive, such as a curve.
     return false;

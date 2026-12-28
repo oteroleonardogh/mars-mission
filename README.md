@@ -140,7 +140,7 @@ What the server sends for them, with the coordinates rounded:
 
 How to read a `move`:
 
-- **`path` is written like an SVG path.** `L282,61.2` goes to that point of the map, and `l2.88,2.4` goes that far from the previous point. `M`, `H`, `V` and `Z` work too, in both cases. Curves do not: the rover drives straight legs.
+- **`path` is written like an SVG path.** `L282,61.2` goes to that point of the map, and `l2.88,2.4` goes that far from the previous point. `M`, `H`, `V` and `Z` work too, in both cases. Curves do not: the rover drives straight legs. A path has to open with a command and lead somewhere, and a number left without its pair, like the last one in `l2.88,2.4,5`, is ignored.
 - **The first waypoint is not in the program.** It is the location the rover just reported, so each drive starts exactly where the last one ended.
 - **Coordinates are points on the map**, which is 614 by 760 units. One unit is about 11.5 meters.
 - **`ETA` is a minimum, in milliseconds.** The rover also has a speed limit. This drive asks for 900 ms and takes about 4 seconds at 1x.
@@ -150,7 +150,7 @@ Two things can go wrong with a line, and they end differently:
 - **The line is malformed**: its word is not in the language, or a part is missing or makes no sense. The program stops there. Each move starts where the previous one ended, so skipping a line could send the rover anywhere. When the program file is loaded, a malformed line keeps the server from starting. In a database edited by hand, the server logs the error and the rover waits where it is.
 - **The line is valid, but the rover does not implement it**, like `terrain_test`. That does no harm: the rover says so in the log, reports back, and the program goes on.
 
-To see the full program as it is stored, open <http://localhost:8080/api/programs/1> while the app runs.
+To see the full program as it is stored, open <http://localhost:8080/api/programs/1> while the app runs. If a stored line is malformed, that address answers with an error instead, and the server log names the line.
 
 ## What you see on screen
 
@@ -217,7 +217,7 @@ Built with [Express](https://expressjs.com/) 5, [Socket.IO](https://socket.io/) 
 | `npm run typecheck` | Checks the types |
 | `npm run build` | Builds the browser app into `dist/client` |
 
-The 114 tests sit next to the code they cover, as `*.test.ts`:
+The 115 tests sit next to the code they cover, as `*.test.ts`:
 
 - **The language:** its words, its rules and the path parser.
 - **The exchange:** a whole mission from MongoDB through Socket.IO and back, in [`mission-flow.test.ts`](src/server/mission/mission-flow.test.ts), and what happens with unknown rovers and malformed messages.
@@ -263,7 +263,7 @@ The server also answers `GET /api/health` with `{ "status": "ok" }`.
    ]
    ```
 
-5. **Teach the rover `terrain_test`.** The server already sends it. Decide what the rover does, in [`main.ts`](src/client/main.ts), and what the log says about it, in [`mission-log.ts`](src/client/mission-log.ts). Remember the rule that keeps the program going: one report per instruction.
+5. **Teach the rover `terrain_test`.** The server already sends it. Decide what the rover does, in [`main.ts`](src/client/main.ts), and what the log says about it, in [`mission-log.ts`](src/client/mission-log.ts). One test in [`mission-log.test.ts`](src/client/mission-log.test.ts) pins the current text, so change it along. Remember the rule that keeps the program going: one report per instruction.
 6. **Keep the reports.** The server only prints them. Store them in MongoDB and add an API route that returns the route the rover really drove.
 
 ## Where it comes from

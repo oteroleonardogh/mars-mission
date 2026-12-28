@@ -73,6 +73,19 @@ test('a stored line is malformed when a part is missing or makes no sense', () =
   }
 });
 
+test('a move is malformed when its path cannot follow the rover or leads nowhere', () => {
+  const paths = {
+    'no command first: its numbers would run into the location it is appended to': '20,0 0,20',
+    'nothing at all': '',
+    'a single number, which is no point': 'l-1.2',
+  };
+
+  assert.equal(isStoredInstruction(MOVE_LINE), true);
+  for (const [reason, path] of Object.entries(paths)) {
+    assert.equal(isStoredInstruction({ ...MOVE_LINE, path }), false, reason);
+  }
+});
+
 test('the rover does not accept a message it could not carry out', () => {
   const malformed: Record<string, unknown> = {
     'not an object': 'move',
