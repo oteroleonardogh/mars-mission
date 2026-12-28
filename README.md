@@ -31,13 +31,13 @@ Then open <http://localhost:8080>. The rover lands inside its airbags, drives of
 | On screen | Meaning |
 |-----------|---------|
 | Terrain block | The Opportunity traverse map in an isometric view. Its relief comes from the map image: brighter ground is higher, and craters are sunk |
-| Red ring | The landing site |
+| Red ring | The landing site, painted on the ground: the terrain shows through it, and the rover, the lander and the route are drawn over it |
 | Landing | A ball of airbags comes down under a parachute, bounces to a stop, goes flat and opens. The mission log names each step |
 | Lander | The base the rover drives off: one petal under the rover, three around it, and fabric ramps in between. It stays there for the whole mission |
 | White line | The path of the current instruction, as received |
 | Highlighted line | The part already driven |
 | Green line | Straight line from the landing site to the rover |
-| White ring | Where the rover is. Seen from far away it keeps its size on screen, so you can always find the rover. It appears when the lander opens |
+| White ring | Where the rover is. Seen from far away it keeps its size on screen, so you can always find the rover. It is painted on the ground too, under the rover. It appears when the lander opens |
 | Camera marker | A point where the rover took pictures, with their number when there is more than one. Clicking it selects the pictures taken there in the Rover camera panel |
 | Telemetry panel | Position, progress along the path, distance from the landing site |
 | Rover camera | The pictures the rover took |

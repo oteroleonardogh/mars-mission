@@ -20,6 +20,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 
+import { DRAW_ORDER } from './ground-mark.ts';
 import { MAP_IMAGE, MAP_SIZE } from './map.ts';
 import {
   createHeightField,
@@ -129,6 +130,7 @@ function createSurface(field: HeightField, image: HTMLImageElement, renderer: We
   const surface = new Mesh(geometry, material);
   surface.receiveShadow = true;
   surface.castShadow = true;
+  surface.renderOrder = DRAW_ORDER.TERRAIN;
   return surface;
 }
 
@@ -172,6 +174,7 @@ function createSides(edge: Vector3[], base: number): Group {
     geometry,
     new MeshStandardMaterial({ vertexColors: true, roughness: 1, side: DoubleSide }),
   );
+  walls.renderOrder = DRAW_ORDER.TERRAIN;
 
   const outline = new LineLoop(
     new BufferGeometry().setFromPoints(edge),

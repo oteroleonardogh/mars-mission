@@ -1,11 +1,9 @@
 import {
   BoxGeometry,
   CylinderGeometry,
-  DoubleSide,
   ExtrudeGeometry,
   Group,
   Mesh,
-  MeshBasicMaterial,
   MeshStandardMaterial,
   PointLight,
   Quaternion,
@@ -14,9 +12,11 @@ import {
   Vector2,
   type BufferGeometry,
   type Material,
+  type MeshBasicMaterial,
   Vector3,
 } from 'three';
 
+import { createGroundMarkMaterial, DRAW_ORDER } from './ground-mark.ts';
 import { METERS_PER_UNIT } from './map.ts';
 
 /**
@@ -61,8 +61,9 @@ const LOCATOR_PERIOD_SECONDS = 1.8;
 /** The locator keeps this radius on screen, but never gets tighter than the rover itself. */
 const LOCATOR_PIXELS = 13;
 const LOCATOR_MIN_UNITS = ROVER_SIZE.width * 1.1;
-/** Once the rover itself is easy to see, the steady ring steps back. */
-const LOCATOR_FADED = 0.3;
+const LOCATOR_COLOR = 0x7df9ff;
+/** The ground shows through the steady ring, more so once the rover itself is easy to see. */
+const LOCATOR_OPACITY = { far: 0.8, closeUp: 0.3 } as const;
 const LOCATOR_LIFT = 0.25;
 /** How far the pulse grows beyond the steady ring. */
 const PULSE_GROWTH = 1.3;
@@ -218,16 +219,13 @@ export function createRover(): Rover {
 
   // A steady ring and a pulse, so the rover is easy to find when it is only a few pixels long.
   function ring(innerRadius: number): Mesh<RingGeometry, MeshBasicMaterial> {
-    const material = new MeshBasicMaterial({
-      color: 0x7df9ff,
-      transparent: true,
-      depthWrite: false,
-      side: DoubleSide,
-    });
-    const mesh = new Mesh(new RingGeometry(innerRadius, 1, 64), material);
+    const mesh = new Mesh(
+      new RingGeometry(innerRadius, 1, 64),
+      createGroundMarkMaterial(LOCATOR_COLOR, LOCATOR_OPACITY.far),
+    );
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.y = LOCATOR_LIFT;
-    mesh.renderOrder = 1;
+    mesh.renderOrder = DRAW_ORDER.GROUND_MARK;
     rings.add(mesh);
     return mesh;
   }
@@ -284,12 +282,12 @@ export function createRover(): Rover {
 
       pulse = (pulse + deltaSeconds / LOCATOR_PERIOD_SECONDS) % 1;
       const radius = Math.max(LOCATOR_PIXELS / zoom, LOCATOR_MIN_UNITS);
-      // Far away the rings are wide and flat, and would sink into the hills if they were not drawn
-      // over everything. Close up they are small, and must not be drawn over the rover.
+      // Far away the rings are wide and flat, and would sink into the hills if the ground could
+      // hide them. Close up they are small, and lie on the ground like anything else.
       const closeUp = radius === LOCATOR_MIN_UNITS;
       locator.material.depthTest = closeUp;
       pulseRing.material.depthTest = closeUp;
-      locator.material.opacity = closeUp ? LOCATOR_FADED : 1;
+      locator.material.opacity = closeUp ? LOCATOR_OPACITY.closeUp : LOCATOR_OPACITY.far;
       locator.scale.setScalar(radius);
       pulseRing.scale.setScalar(radius * (1 + pulse * PULSE_GROWTH));
       pulseRing.material.opacity = 0.8 * (1 - pulse) * locator.material.opacity;

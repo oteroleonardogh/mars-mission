@@ -3,11 +3,9 @@ import {
   BufferGeometry,
   Color,
   DirectionalLight,
-  DoubleSide,
   Float32BufferAttribute,
   HemisphereLight,
   Mesh,
-  MeshBasicMaterial,
   Points,
   PointsMaterial,
   RingGeometry,
@@ -20,6 +18,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 
 import type { MapPoint } from '../../shared/protocol.ts';
 import { deckOffset } from './egress.ts';
+import { createGroundMarkMaterial, DRAW_ORDER } from './ground-mark.ts';
 import { createLander } from './lander.ts';
 import {
   LANDING_PHASE,
@@ -125,7 +124,7 @@ const SUN_DIRECTION = new Vector3(-1, 1.05, -0.75).normalize();
 const SUN_DISTANCE = 900;
 /** The sharp shadow area covers what is on screen, between these half sizes in map units. */
 const SHADOW_REACH = { min: 30, max: 620 } as const;
-const LANDING_RING = { inner: 6.5, outer: 9.5, lift: 0.4 } as const;
+const LANDING_RING = { inner: 6.5, outer: 9.5, lift: 0.4, color: 0xff1f2e, opacity: 0.5 } as const;
 /** Half the distance used to measure the slope under the rover. */
 const SLOPE_STEP = 0.8;
 const STAR_FIELD = { count: 900, width: 3000, height: 2000, distance: 4500 } as const;
@@ -157,7 +156,7 @@ function createStars(): Points {
   return stars;
 }
 
-/** The landing site, marked like the red circle of the original map, draped over the ground. */
+/** The landing site, marked like the red circle of the original map, painted on the ground. */
 function createLandingSite(center: Vector3, heightAt: HeightAt): Mesh {
   const geometry = new RingGeometry(LANDING_RING.inner, LANDING_RING.outer, 64);
   geometry.rotateX(-Math.PI / 2).translate(center.x, 0, center.z);
@@ -166,7 +165,12 @@ function createLandingSite(center: Vector3, heightAt: HeightAt): Mesh {
     const ground = heightAt(positions.getX(vertex), positions.getZ(vertex));
     positions.setY(vertex, ground + LANDING_RING.lift);
   }
-  return new Mesh(geometry, new MeshBasicMaterial({ color: 0xff1f2e, side: DoubleSide }));
+  const site = new Mesh(
+    geometry,
+    createGroundMarkMaterial(LANDING_RING.color, LANDING_RING.opacity),
+  );
+  site.renderOrder = DRAW_ORDER.GROUND_MARK;
+  return site;
 }
 
 /** Loads the map and builds the scene. Rejects when WebGL or the map image is not available. */
