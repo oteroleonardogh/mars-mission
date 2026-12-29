@@ -11,18 +11,23 @@ import type {
   RoverToServerEvents,
   ServerToRoverEvents,
 } from '../../shared/protocol.ts';
-import { attachMissionGateway, type MissionServer } from './socket-gateway.ts';
+import type { InstructionRepository } from './instruction.ts';
+import { attachMissionGateway, type GatewayLogger, type MissionServer } from './socket-gateway.ts';
 import { createInMemoryInstructionRepository } from './testing.ts';
 
 type RoverSocket = Socket<ServerToRoverEvents, RoverToServerEvents>;
 
-const silent = { info() {}, error() {} };
+const silent: GatewayLogger = { info() {}, error() {} };
 
 /** Starts Mission Control on a free port and connects one rover to it. */
-async function linkRover(t: TestContext): Promise<RoverSocket> {
+async function linkRover(
+  t: TestContext,
+  repository: InstructionRepository = createInMemoryInstructionRepository(),
+  logger: GatewayLogger = silent,
+): Promise<RoverSocket> {
   const httpServer = createServer();
   const io: MissionServer = new Server(httpServer);
-  attachMissionGateway(io, createInMemoryInstructionRepository(), silent);
+  attachMissionGateway(io, repository, logger);
   await new Promise<void>((resolve) => httpServer.listen(0, resolve));
 
   const { port } = httpServer.address() as AddressInfo;
@@ -110,4 +115,25 @@ test('a malformed report is ignored and does not consume a line', async (t) => {
 
   rover.emit('location', { x: 100, y: 50 });
   assert.equal((await nextInstruction(rover))?.line, 1);
+});
+
+test('a line that cannot be read is logged with its cause and leaves the rover waiting', async (t) => {
+  const cause = new Error('Program 1, line 1 is not a valid instruction');
+  const unreadable: InstructionRepository = {
+    async findNext() {
+      throw cause;
+    },
+    async list() {
+      return [];
+    },
+  };
+  const errors: unknown[][] = [];
+  const logger: GatewayLogger = { info() {}, error: (...entry) => errors.push(entry) };
+  const rover = await linkRover(t, unreadable, logger);
+  await identify(rover, 'Opportunity');
+
+  rover.emit('location', { x: 100, y: 50 });
+
+  assert.equal(await nextInstruction(rover), null);
+  assert.deepEqual(errors, [['Could not read the next instruction', cause]]);
 });

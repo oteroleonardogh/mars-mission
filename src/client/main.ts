@@ -1,26 +1,24 @@
 /**
  * The rover. It connects to Mission Control and then repeats the same three steps until the
- * program is over: `receive` an instruction, `execute` it, `report` back. The report is what
- * makes Mission Control send the next instruction.
+ * program is over: `receive` an instruction, `execute` it, `report` back. The steps live in
+ * `instruction-cycle.ts`; this file gives them the 3D rover, the link and the mission log.
  */
 import './style.css';
 
 import { io, type Socket } from 'socket.io-client';
 
-import { isRoverInstruction } from '../shared/instruction-language.ts';
 import {
   INSTRUCTION_TYPE,
   ROVER_NICKNAME,
-  type LocationReport,
   type RoverInstruction,
   type RoverToServerEvents,
   type ServerToRoverEvents,
 } from '../shared/protocol.ts';
 import { createControls } from './controls.ts';
 import { byId, createHud, LINK_STATE } from './hud.ts';
+import { createInstructionCycle } from './instruction-cycle.ts';
 import { createGate } from './landing-gate.ts';
 import { createMarkers } from './markers.ts';
-import { describeExecution, describeInstruction, describeReport } from './mission-log.ts';
 import { LANDING_PHASE, type LandingPhase } from './world/landing.ts';
 import { createWorld, type World } from './world/scene.ts';
 
@@ -68,46 +66,24 @@ function runMission(world: World): void {
   let landing = false;
 
   // The program is asked for right away, and its first line waits here for the end of the landing.
-  const gate = createGate(execute);
+  const gate = createGate((instruction: RoverInstruction) => cycle.execute(instruction));
 
-  /** Step 1: an instruction arrives. It comes from the network, so it is checked. */
-  function receive(message: unknown): void {
-    if (!isRoverInstruction(message)) {
-      hud.log('↓ Got an unreadable instruction: waiting here');
-      return;
-    }
+  const cycle = createInstructionCycle({
+    location: () => world.location(),
+    drive: (waypoints, etaMs, onArrival) => world.drive(waypoints, etaMs, onArrival),
+    takePicture,
+    queue(instruction) {
+      // The first route is known before the rover can drive: the lander turns to face it.
+      if (instruction.type === INSTRUCTION_TYPE.MOVE && landing) world.aimLander(instruction.waypoints);
+      gate.pass(instruction);
+    },
+    send(report) {
+      socket.emit('location', report);
+    },
+    log: hud.log,
+  });
 
-    hud.log(describeInstruction(message));
-    if (message.type === INSTRUCTION_TYPE.MOVE && landing) world.aimLander(message.waypoints);
-    gate.pass(message);
-  }
-
-  /** Step 2: the rover carries it out. Every instruction ends in exactly one report. */
-  function execute(instruction: RoverInstruction): void {
-    hud.log(describeExecution(instruction.type));
-    switch (instruction.type) {
-      case INSTRUCTION_TYPE.MOVE:
-        world.drive(instruction.waypoints, instruction.etaMs, () => report());
-        break;
-      case INSTRUCTION_TYPE.TAKE_PICTURE:
-        takePicture();
-        break;
-      case INSTRUCTION_TYPE.TERRAIN_TEST:
-      case INSTRUCTION_TYPE.END_OF_MISSION:
-        // Nothing to do on this rover.
-        report();
-        break;
-    }
-  }
-
-  /** Step 3: the rover says where it is, which asks for the next instruction. */
-  function report(picture?: string): void {
-    const message: LocationReport = picture ? { ...world.location(), picture } : world.location();
-    socket.emit('location', message);
-    hud.log(describeReport(message));
-  }
-
-  function takePicture(): void {
+  function takePicture(onTaken: (picture: string) => void): void {
     const picture = PICTURES[picturesTaken % PICTURES.length] ?? PICTURES[0];
     picturesTaken++;
     const current = mission;
@@ -116,7 +92,7 @@ function runMission(world: World): void {
     setTimeout(() => {
       if (current !== mission) return;
       markers.add(world.location(), hud.addPicture(picture));
-      report(picture);
+      onTaken(picture);
     }, PICTURE_EXPOSURE_MS);
   }
 
@@ -154,11 +130,11 @@ function runMission(world: World): void {
     startMission();
     socket.emit('identify', ROVER_NICKNAME, (nickname) => {
       hud.log(`Mission Control accepted the nickname ${nickname}`);
-      report();
+      cycle.report();
     });
   });
 
-  socket.on('instruction', receive);
+  socket.on('instruction', cycle.receive);
 
   socket.on('disconnect', () => {
     hud.setLink(LINK_STATE.OFFLINE);

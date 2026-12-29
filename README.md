@@ -77,8 +77,8 @@ The rover sets the pace. The server has no timer and does not guess how long a d
 | 2. Requested | A `location` report arrives. The server checks that it is well formed and comes from the rover it knows | [`socket-gateway.ts`](src/server/mission/socket-gateway.ts) |
 | 3. Read | Mission Control looks up the line after the last one it sent to this rover, and checks it again on its way out of the database | [`mission-control.ts`](src/server/mission/mission-control.ts), [`mongoose-instruction-repository.ts`](src/server/mission/mongoose-instruction-repository.ts) |
 | 4. Sent | The stored path becomes a list of points that starts where the rover said it is, and travels as an `instruction` event | [`instruction-language.ts`](src/shared/instruction-language.ts), [`path.ts`](src/shared/path.ts) |
-| 5. Carried out | The browser checks it, then moves the rover or takes the picture | [`main.ts`](src/client/main.ts), [`scene.ts`](src/client/world/scene.ts) |
-| 6. Reported | The rover sends its new location, plus the picture if it took one. Back to step 2 | [`main.ts`](src/client/main.ts) |
+| 5. Carried out | The browser checks it, then moves the rover or takes the picture | [`instruction-cycle.ts`](src/client/instruction-cycle.ts), [`scene.ts`](src/client/world/scene.ts) |
+| 6. Reported | The rover sends its new location, plus the picture if it took one. Back to step 2 | [`instruction-cycle.ts`](src/client/instruction-cycle.ts) |
 
 The mission log on screen tells this story while it happens. These are lines 4 and 5 of the program, oldest first and without the time:
 
@@ -203,7 +203,7 @@ src/client/           The page: connection, panels, mission log and buttons
 src/client/world/     The three.js scene
 ```
 
-Good first reads, in this order: [`instruction-language.ts`](src/shared/instruction-language.ts), [`protocol.ts`](src/shared/protocol.ts), [`mission-control.ts`](src/server/mission/mission-control.ts), [`socket-gateway.ts`](src/server/mission/socket-gateway.ts) and [`main.ts`](src/client/main.ts).
+Good first reads, in this order: [`instruction-language.ts`](src/shared/instruction-language.ts), [`protocol.ts`](src/shared/protocol.ts), [`mission-control.ts`](src/server/mission/mission-control.ts), [`socket-gateway.ts`](src/server/mission/socket-gateway.ts), [`instruction-cycle.ts`](src/client/instruction-cycle.ts) and [`main.ts`](src/client/main.ts).
 
 Built with [Express](https://expressjs.com/) 5, [Socket.IO](https://socket.io/) 4, [Mongoose](https://mongoosejs.com/) 9, [three.js](https://threejs.org/), [Vite](https://vite.dev/) 8 and TypeScript 7.
 
@@ -217,7 +217,7 @@ Built with [Express](https://expressjs.com/) 5, [Socket.IO](https://socket.io/) 
 | `npm run typecheck` | Checks the types |
 | `npm run build` | Builds the browser app into `dist/client` |
 
-The 115 tests sit next to the code they cover, as `*.test.ts`:
+The 119 tests sit next to the code they cover, as `*.test.ts`:
 
 - **The language:** its words, its rules and the path parser.
 - **The exchange:** a whole mission from MongoDB through Socket.IO and back, in [`mission-flow.test.ts`](src/server/mission/mission-flow.test.ts), and what happens with unknown rovers and malformed messages.
@@ -263,7 +263,7 @@ The server also answers `GET /api/health` with `{ "status": "ok" }`.
    ]
    ```
 
-5. **Teach the rover `terrain_test`.** The server already sends it. Decide what the rover does, in [`main.ts`](src/client/main.ts), and what the log says about it, in [`mission-log.ts`](src/client/mission-log.ts). One test in [`mission-log.test.ts`](src/client/mission-log.test.ts) pins the current text, so change it along. Remember the rule that keeps the program going: one report per instruction.
+5. **Teach the rover `terrain_test`.** The server already sends it. Decide what the rover does, in [`instruction-cycle.ts`](src/client/instruction-cycle.ts), and what the log says about it, in [`mission-log.ts`](src/client/mission-log.ts). One test in [`mission-log.test.ts`](src/client/mission-log.test.ts) pins the current text, so change it along. Remember the rule that keeps the program going, which [`instruction-cycle.test.ts`](src/client/instruction-cycle.test.ts) checks: one report per instruction.
 6. **Keep the reports.** The server only prints them. Store them in MongoDB and add an API route that returns the route the rover really drove.
 
 ## Where it comes from
