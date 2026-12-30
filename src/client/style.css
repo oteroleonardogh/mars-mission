@@ -1,0 +1,405 @@
+:root {
+  --space: #05060a;
+  --panel: rgb(14 16 24 / 72%);
+  --edge: rgb(255 255 255 / 9%);
+  --text: #e8e6e3;
+  --muted: #9aa0ab;
+  --accent: #ff8a4c;
+  --online: #4ade80;
+  --offline: #f87171;
+  --distance: #5fe35f;
+  --gap: 16px;
+  --left-column: 330px;
+  --right-column: 210px;
+
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--space);
+  color: var(--text);
+}
+
+h1,
+h2,
+p,
+dl,
+dd,
+ol,
+figure {
+  margin: 0;
+  padding: 0;
+}
+
+#viewport {
+  position: fixed;
+  inset: 0;
+}
+
+#viewport canvas {
+  display: block;
+}
+
+.failure {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  padding: 24px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* Camera markers, over the map. Isolated, so the one in front is still behind the panels. */
+#markers {
+  isolation: isolate;
+}
+
+/*
+ * Each marker is placed on every frame by moving its origin to the exact spot, so the tip of the
+ * pin has to stay at that origin.
+ */
+.marker {
+  position: fixed;
+  top: -33px;
+  left: -13px;
+  width: 26px;
+  height: 33px;
+  padding: 0;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  backdrop-filter: none;
+}
+
+.marker[hidden],
+.marker-count[hidden] {
+  display: none;
+}
+
+/* Markers can overlap in the overview: the one in use comes to the front. */
+.marker[aria-pressed='true'] {
+  z-index: 1;
+}
+
+.marker:hover,
+.marker:focus-visible {
+  z-index: 2;
+}
+
+.marker svg {
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 55%));
+  transform-origin: 50% 100%;
+  transition: scale 120ms ease-out;
+}
+
+.marker-pin {
+  fill: var(--space);
+  stroke: var(--text);
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.marker-glyph {
+  fill: #fff;
+}
+
+.marker:hover svg {
+  scale: 1.15;
+}
+
+.marker:hover .marker-pin {
+  stroke: var(--accent);
+}
+
+.marker[aria-pressed='true'] .marker-pin {
+  fill: var(--accent);
+  stroke: #fff;
+  stroke-width: 2;
+}
+
+.marker[aria-pressed='true'] .marker-glyph {
+  fill: var(--space);
+}
+
+/* The accent color is too close to the ground, so the focus ring is white on a dark band. */
+.marker:focus-visible {
+  outline: 2px solid #fff;
+  box-shadow: 0 0 0 2px var(--space);
+}
+
+.marker-count {
+  position: absolute;
+  top: -5px;
+  right: -7px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--text);
+  color: var(--space);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+}
+
+/* The panels float over the 3D view; the gaps between them let the pointer through. */
+.column {
+  position: fixed;
+  top: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.column-left {
+  left: var(--gap);
+  width: var(--left-column);
+}
+
+.column-right {
+  right: var(--gap);
+  width: var(--right-column);
+}
+
+.panel {
+  padding: 14px 16px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--panel);
+  backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+
+h1 {
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+h2 {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.tagline,
+.hint {
+  color: var(--muted);
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 0.9rem;
+}
+
+.link::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--offline);
+  content: '';
+}
+
+.link[data-state='online']::before {
+  background: var(--online);
+  box-shadow: 0 0 8px var(--online);
+}
+
+.telemetry {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+}
+
+.telemetry dt {
+  color: var(--muted);
+}
+
+.telemetry dd {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.telemetry .distance {
+  color: var(--distance);
+}
+
+.log-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 34vh;
+  margin-top: auto;
+}
+
+.log {
+  overflow-y: auto;
+  list-style: none;
+  font-size: 0.86rem;
+}
+
+.log li + li {
+  margin-top: 4px;
+}
+
+.log time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The pictures scroll inside their panel when they do not all fit in the window. */
+.gallery-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.pictures {
+  display: grid;
+  gap: 10px;
+  overflow-y: auto;
+}
+
+.pictures figure {
+  animation: develop 600ms ease-out;
+}
+
+.pictures img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.pictures figcaption {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* Drawn inside the picture, because the scrolling panel cuts off what sticks out. */
+.pictures [aria-current] img {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.pictures [aria-current] figcaption {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+@keyframes develop {
+  from {
+    filter: brightness(3);
+    opacity: 0;
+  }
+}
+
+/* The buttons sit in the gap between the two columns, so they never land on a panel. */
+.controls {
+  position: fixed;
+  right: calc(var(--right-column) + 2 * var(--gap));
+  bottom: var(--gap);
+  left: calc(var(--left-column) + 2 * var(--gap));
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+
+button {
+  padding: 9px 16px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--panel);
+  backdrop-filter: blur(10px);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--accent);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Zoom out and zoom in: one sign each, in a button as wide as it is tall. */
+.step {
+  min-width: 2.6em;
+  padding-inline: 0;
+  font-weight: 600;
+}
+
+/* A smaller window gets slimmer panels, so the 3D view keeps most of the space. */
+@media (width < 1100px) {
+  :root {
+    --gap: 12px;
+    --left-column: 300px;
+    --right-column: 156px;
+
+    font-size: 13px;
+  }
+
+  .panel {
+    padding: 10px 12px;
+  }
+
+  /* All the buttons fit in one row, so they stay clear of the map. */
+  .controls {
+    gap: 6px;
+  }
+
+  button {
+    padding: 7px 8px;
+  }
+
+  .log-panel {
+    max-height: 26vh;
+  }
+}
+
+@media (width < 760px) {
+  .column-right,
+  .log-panel {
+    display: none;
+  }
+
+  .column-left {
+    right: var(--gap);
+    width: auto;
+  }
+
+  .controls {
+    right: var(--gap);
+    left: var(--gap);
+  }
+}
